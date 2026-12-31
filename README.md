@@ -261,8 +261,8 @@ agents:
 | `onipa --start`, `--stop`, `--restart` | Run it in the background |
 | `onipa --status` | Show whether it runs, its addresses, the active tunnel and model, and mistakes in the config |
 | `onipa --foreground` | Show live output; Ctrl+C returns it to the background |
-| `onipa --dangerously-expose-tunnel` | Expose the gateway with a free DNS/tunnel service (default: `sslip.io`) |
-| `onipa --tunnel-provider <name>` | Choose `sslip.io`, `cloudflare`, or `localhost.run` when exposing a tunnel |
+| `onipa --dangerously-expose-tunnel` | Expose the gateway with a free tunnel service (default: `localhost.run`) |
+| `onipa --tunnel-provider <name>` | Choose `localhost.run`, `pinggy.io`, `cloudflare`, or `sslip.io` when exposing a tunnel |
 | `onipa --stop-tunnel` | Close an active tunnel while leaving Onipa running |
 | `onipa --add-local-model` | Add a model by answering a few questions |
 | `onipa --config` | Open the config file |
@@ -279,20 +279,22 @@ Off by default. When you want to reach Onipa from outside your network without b
 `--dangerously-expose-tunnel` when starting Onipa or while it is already running:
 
 ```sh
-onipa --dangerously-expose-tunnel                                   # default: sslip.io
+onipa --dangerously-expose-tunnel                                   # default: localhost.run
 onipa --start --dangerously-expose-tunnel                           # start Onipa and expose it
+onipa --dangerously-expose-tunnel --tunnel-provider pinggy.io       # SSH tunnel via pinggy.io
 onipa --dangerously-expose-tunnel --tunnel-provider cloudflare      # Cloudflare quick tunnel
-onipa --dangerously-expose-tunnel --tunnel-provider localhost.run   # SSH tunnel via localhost.run
+onipa --dangerously-expose-tunnel --tunnel-provider sslip.io        # wildcard DNS (public IP / VPS)
 ```
 
-This follows the no-domain approaches documented by [hemo](https://hemo.kartik-labhshetwar.workers.dev/docs/no-domain#use-a-free-name)
+This follows the no-domain approaches documented by [hemo](https://hemo.kartik-labhshetwar.workers.dev/docs/no-domain)
 ([source](https://github.com/KartikLabhshetwar/hemo)):
 
 | Provider | How it works | Notes |
 |---|---|---|
-| `sslip.io` (default) | Maps `<name>.<ip-with-dashes>.sslip.io` to your IP | Uses `caddy` for automatic HTTPS if installed (requires ports 80 and 443). Otherwise falls back to HTTP on your gateway port (forward that port if behind NAT). |
+| `localhost.run` (default) | Runs `ssh -R 80:127.0.0.1:<port> nokey@localhost.run` | HTTPS `lhr.life` URL using `ssh` (same technique as hemo's `share.sh`). Works behind NAT with no extra install. Free tier is slower and the URL can change. |
+| `pinggy.io` | Runs `ssh -p 443 -R0:127.0.0.1:<port> a.pinggy.io` | HTTPS `pinggy.link` URL over SSH port 443. Works behind NAT with no extra install. Free tier URLs are temporary. |
 | `cloudflare` | Runs `cloudflared tunnel --url http://127.0.0.1:<port>` | HTTPS `trycloudflare.com` URL; requires `cloudflared` installed. URL changes on restart. |
-| `localhost.run` | Runs `ssh -R 80:127.0.0.1:<port> nokey@localhost.run` | HTTPS `lhr.life` URL using `ssh` (same technique as hemo's `share.sh`). Free tier is slower and the URL can change. |
+| `sslip.io` | Maps `<name>.<ip-with-dashes>.sslip.io` to your IP | Wildcard DNS only (needs a public IP or forwarded ports, not a NAT relay). Uses `caddy` for automatic HTTPS if installed (ports 80 and 443); otherwise falls back to HTTP on your gateway port. |
 
 - On activation and whenever you run `onipa --status`, Onipa prints the active tunnel status, provider and URL.
 - `onipa --stop-tunnel` closes only the tunnel. `onipa --stop` stops both Onipa and any active tunnel.
@@ -300,8 +302,8 @@ This follows the no-domain approaches documented by [hemo](https://hemo.kartik-l
 
 > [!WARNING]
 > **Anyone with the tunnel URL can reach your gateway.** Keep `require_api_key: true` and keep your API key secret
-> (`onipa --key`). Without Caddy, `sslip.io` uses plain HTTP and is not encrypted. Traffic through `cloudflare` or
-> `localhost.run` passes through those third-party providers.
+> (`onipa --key`). Without Caddy, `sslip.io` uses plain HTTP and is not encrypted. Traffic through `localhost.run`,
+> `pinggy.io`, or `cloudflare` passes through those third-party providers.
 
 ## Security and privacy
 
