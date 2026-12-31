@@ -259,8 +259,11 @@ agents:
 | Command | Effect |
 |---|---|
 | `onipa --start`, `--stop`, `--restart` | Run it in the background |
-| `onipa --status` | Show whether it runs, its addresses, the active model, and mistakes in the config |
+| `onipa --status` | Show whether it runs, its addresses, the active tunnel and model, and mistakes in the config |
 | `onipa --foreground` | Show live output; Ctrl+C returns it to the background |
+| `onipa --dangerously-expose-tunnel` | Expose the gateway with a free DNS/tunnel service (default: `sslip.io`) |
+| `onipa --tunnel-provider <name>` | Choose `sslip.io`, `cloudflare`, or `localhost.run` when exposing a tunnel |
+| `onipa --stop-tunnel` | Close an active tunnel while leaving Onipa running |
 | `onipa --add-local-model` | Add a model by answering a few questions |
 | `onipa --config` | Open the config file |
 | `onipa --commands` | List the chat commands |
@@ -269,6 +272,36 @@ agents:
 | `onipa --uninstall` | Remove the program and the service, keep your settings |
 
 They also work without the dashes, such as `onipa start`.
+
+## Expose a tunnel (optional)
+
+Off by default. When you want to reach Onipa from outside your network without buying a domain, pass
+`--dangerously-expose-tunnel` when starting Onipa or while it is already running:
+
+```sh
+onipa --dangerously-expose-tunnel                                   # default: sslip.io
+onipa --start --dangerously-expose-tunnel                           # start Onipa and expose it
+onipa --dangerously-expose-tunnel --tunnel-provider cloudflare      # Cloudflare quick tunnel
+onipa --dangerously-expose-tunnel --tunnel-provider localhost.run   # SSH tunnel via localhost.run
+```
+
+This follows the no-domain approaches documented by [hemo](https://hemo.kartik-labhshetwar.workers.dev/docs/no-domain#use-a-free-name)
+([source](https://github.com/KartikLabhshetwar/hemo)):
+
+| Provider | How it works | Notes |
+|---|---|---|
+| `sslip.io` (default) | Maps `<name>.<ip-with-dashes>.sslip.io` to your IP | Uses `caddy` for automatic HTTPS if installed (requires ports 80 and 443). Otherwise falls back to HTTP on your gateway port (forward that port if behind NAT). |
+| `cloudflare` | Runs `cloudflared tunnel --url http://127.0.0.1:<port>` | HTTPS `trycloudflare.com` URL; requires `cloudflared` installed. URL changes on restart. |
+| `localhost.run` | Runs `ssh -R 80:127.0.0.1:<port> nokey@localhost.run` | HTTPS `lhr.life` URL using `ssh` (same technique as hemo's `share.sh`). Free tier is slower and the URL can change. |
+
+- On activation and whenever you run `onipa --status`, Onipa prints the active tunnel status, provider and URL.
+- `onipa --stop-tunnel` closes only the tunnel. `onipa --stop` stops both Onipa and any active tunnel.
+- Tunnel output is written to `logs/tunnel.log` inside Onipa's state folder.
+
+> [!WARNING]
+> **Anyone with the tunnel URL can reach your gateway.** Keep `require_api_key: true` and keep your API key secret
+> (`onipa --key`). Without Caddy, `sslip.io` uses plain HTTP and is not encrypted. Traffic through `cloudflare` or
+> `localhost.run` passes through those third-party providers.
 
 ## Security and privacy
 
@@ -303,7 +336,7 @@ To release, publish a GitHub release with a tag such as `v1.0.0`. The
 
 | Source | |
 |---|---|
-| `main.rs`, `install.rs`, `service.rs`, `add_model.rs` | Terminal commands, installation, background service, `--add-local-model` |
+| `main.rs`, `install.rs`, `service.rs`, `tunnel.rs`, `add_model.rs` | Terminal commands, installation, background service, optional tunnels, `--add-local-model` |
 | `gateway.rs`, `replies.rs`, `adapt.rs` | HTTP and forwarding, `!commands`, request fixes |
 | `backends.rs`, `process.rs`, `client.rs` | Model servers |
 | `agents/` | Agents. To add one, implement `Provider` and list it in `agents/mod.rs` and `config.rs` |

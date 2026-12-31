@@ -15,6 +15,7 @@ mod paths;
 mod process;
 mod replies;
 mod service;
+mod tunnel;
 
 use std::process::ExitCode;
 
@@ -22,10 +23,16 @@ const HELP: &str = "\
 onipa: one address for your local models and coding agents
 
   onipa --start              start in the background; it restarts itself after a crash
-  onipa --stop               stop it, and the model and agents it started
+  onipa --stop               stop it, and the model, agents and tunnel it started
   onipa --restart            stop and start
-  onipa --status             show whether it runs, its addresses and the active model
+  onipa --status             show whether it runs, its addresses, tunnel and active model
   onipa --foreground         show its live output; Ctrl+C returns it to the background
+
+  onipa --dangerously-expose-tunnel
+                             expose the gateway through a free DNS/tunnel service (default: sslip.io)
+  onipa --tunnel-provider <name>
+                             provider for the tunnel: sslip.io, cloudflare, or localhost.run
+  onipa --stop-tunnel        close an active tunnel
 
   onipa --add-local-model    add a model by answering a few questions
   onipa --config             open the config file: models, ports, agents
@@ -77,18 +84,73 @@ fn in_runtime(work: impl Future<Output = Result<(), String>>) -> Result<(), Stri
     result
 }
 
+fn parse_tunnel_flags(arguments: &[String]) -> Result<(bool, Option<tunnel::Provider>, Vec<String>), String> {
+    let mut expose = false;
+    let mut provider = None;
+    let mut rest = Vec::with_capacity(arguments.len());
+    let mut index = 0;
+    while index < arguments.len() {
+        let arg = arguments[index].as_str();
+        let stripped = arg.strip_prefix("--").unwrap_or(arg);
+        if stripped == "dangerously-expose-tunnel" {
+            expose = true;
+            index += 1;
+            continue;
+        }
+        if stripped == "tunnel-provider" {
+            let value = arguments.get(index + 1).ok_or(
+                "Missing value for --tunnel-provider. Choose one of: sslip.io, cloudflare, localhost.run",
+            )?;
+            provider = Some(tunnel::Provider::parse(value)?);
+            index += 2;
+            continue;
+        }
+        if let Some(value) = stripped.strip_prefix("tunnel-provider=") {
+            provider = Some(tunnel::Provider::parse(value)?);
+            index += 1;
+            continue;
+        }
+        rest.push(arguments[index].clone());
+        index += 1;
+    }
+    Ok((expose, provider, rest))
+}
+
 fn run(arguments: &[String]) -> Result<(), String> {
+    let (expose_tunnel, tunnel_provider, remaining) = parse_tunnel_flags(arguments)?;
     // "onipa start" works like "onipa --start". The value of --set stays as it is.
-    let mut words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let mut words: Vec<&str> = remaining.iter().map(String::as_str).collect();
     for word in words.iter_mut().take(2) {
         *word = word.strip_prefix("--").unwrap_or(word);
     }
-    let command = words.first().copied().unwrap_or("help");
+    let command = if words.is_empty() && expose_tunnel {
+        "expose-tunnel"
+    } else {
+        words.first().copied().unwrap_or("help")
+    };
     if !["serve", "supervise"].contains(&command) {
         // SAFETY: lets "onipa --commands | head" end quietly.
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     }
+    if tunnel_provider.is_some() && !expose_tunnel {
+        return Err("--tunnel-provider requires --dangerously-expose-tunnel.".into());
+    }
+    let provider = tunnel_provider.unwrap_or(tunnel::Provider::Sslip);
     match (command, &words[words.len().min(1)..]) {
+        ("expose-tunnel", []) => {
+            install::create_config()?;
+            if !service::is_running() {
+                service::start()?;
+            }
+            tunnel::start(provider).map(drop)?;
+        }
+        ("stop-tunnel", []) => {
+            if tunnel::stop()? {
+                println!("Tunnel stopped.");
+            } else {
+                println!("No tunnel is active.");
+            }
+        }
         ("help" | "-h", _) => print!("{HELP}"),
         ("version" | "-V", []) => println!("onipa {}", env!("CARGO_PKG_VERSION")),
         ("commands", []) => show_commands(),
@@ -102,12 +164,36 @@ fn run(arguments: &[String]) -> Result<(), String> {
         ("stop", []) => return service::stop(),
         ("start" | "restart" | "foreground" | "install-service", []) => {
             install::create_config()?;
-            return match command {
-                "start" => service::start(),
-                "foreground" => service::foreground(),
-                "install-service" => service::install_service(),
-                _ => config::Config::load().map(drop).and_then(|()| service::stop()).and_then(|()| service::start()),
-            };
+            match command {
+                "start" => {
+                    service::start()?;
+                    if expose_tunnel {
+                        tunnel::start(provider).map(drop)?;
+                    }
+                }
+                "foreground" => {
+                    if expose_tunnel {
+                        if !service::is_running() {
+                            service::start()?;
+                        }
+                        tunnel::start(provider).map(drop)?;
+                    }
+                    service::foreground()?;
+                }
+                "install-service" => {
+                    service::install_service()?;
+                    if expose_tunnel {
+                        tunnel::start(provider).map(drop)?;
+                    }
+                }
+                _ => {
+                    config::Config::load().map(drop).and_then(|()| service::stop()).and_then(|()| service::start())?;
+                    if expose_tunnel {
+                        tunnel::start(provider).map(drop)?;
+                    }
+                }
+            }
+            return Ok(());
         }
         ("uninstall-service", []) => return service::uninstall_service(),
         ("supervise", []) => return in_runtime(service::supervise()),
