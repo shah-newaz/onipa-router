@@ -279,8 +279,8 @@ pub struct Antigravity {
 
 impl Antigravity {
     pub fn new(settings: &Agent, config: &Config) -> Self {
-        let launcher = Launcher::new("Antigravity", "agy", settings, config);
-        let presence = launcher.data("~/.gemini/antigravity-cli").join("presence");
+        let launcher = Launcher::new("Antigravity", "agy", "~/.gemini", HomeSetting::Flag("--gemini_dir"), settings, config);
+        let presence = launcher.home.join("antigravity-cli/presence");
         Self { launcher, presence }
     }
 
@@ -295,6 +295,10 @@ impl Antigravity {
 impl Provider for Antigravity {
     fn label(&self) -> &'static str {
         self.launcher.label
+    }
+
+    fn home(&self) -> &Path {
+        &self.launcher.home
     }
 
     async fn sessions(&self) -> Result<Vec<Item>> {

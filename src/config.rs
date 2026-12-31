@@ -83,8 +83,9 @@ pub struct Helper {
 #[serde(deny_unknown_fields)]
 pub struct Agent {
     pub command: Option<String>,
-    /// Where the agent saves its conversations.
-    pub data: Option<String>,
+    /// The agent's own folder with its settings, sign-in and conversations.
+    #[serde(alias = "data")]
+    pub home: Option<String>,
     #[serde(default, deserialize_with = "or_default")]
     pub env: Env,
 }

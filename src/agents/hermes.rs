@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -327,7 +328,9 @@ struct Shared {
 impl Shared {
     async fn attach(&self, flags: &[&str]) -> Result<(bool, Value)> {
         let arguments: Vec<&str> = ["gateway", "attach", "--json"].iter().chain(flags).copied().collect();
-        let (worked, output, error) = self.launcher.run(&arguments, 90).await?;
+        // In a new home Hermes installs its own dependencies first.
+        let seconds = if self.launcher.has_default_home() { 90 } else { 600 };
+        let (worked, output, error) = self.launcher.run(&arguments, seconds).await?;
         let details = output.find('{').and_then(|at| serde_json::from_str(&output[at..]).ok());
         let reason = if error.is_empty() { output } else { error };
         details.map(|d| (worked, d)).ok_or_else(|| format!("Hermes did not start: {}", shorten(&reason, 300)))
@@ -410,10 +413,8 @@ pub struct Hermes(Arc<Shared>);
 
 impl Hermes {
     pub fn new(settings: &Agent, config: &Config) -> Self {
-        Self(Arc::new(Shared {
-            launcher: Launcher::new("Hermes", "hermes", settings, config), link: Default::default(), opened: Mutex::default(),
-            started_gateway: false.into(),
-        }))
+        let launcher = Launcher::new("Hermes", "hermes", "~/.hermes", HomeSetting::Variable("HERMES_HOME"), settings, config);
+        Self(Arc::new(Shared { launcher, link: Default::default(), opened: Mutex::default(), started_gateway: false.into() }))
     }
 
     async fn listed(&self, params: Value) -> Result<Vec<Value>> {
@@ -446,6 +447,10 @@ impl Hermes {
 impl Provider for Hermes {
     fn label(&self) -> &'static str {
         self.0.launcher.label
+    }
+
+    fn home(&self) -> &Path {
+        &self.0.launcher.home
     }
 
     async fn sessions(&self) -> Result<Vec<Item>> {

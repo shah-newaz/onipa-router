@@ -13,10 +13,11 @@ pub enum Place {
 }
 use Place::{Agents, Everywhere};
 
-pub const COMMANDS: [(&str, &str, Place); 19] = [
+pub const COMMANDS: [(&str, &str, Place); 20] = [
     ("!commands", "Show this list", Everywhere),
     ("!provider", "Show the providers and which one is active", Everywhere),
     ("!provider <name>", "Switch to local, hermes, claude or agy", Everywhere),
+    ("!provider <name> --home <folder>", "The same, with another home of that agent, such as ~/.claude-work", Everywhere),
     ("!models", "List the available models", Everywhere),
     ("!models -s <text>", "List only models with <text> in the name", Everywhere),
     ("!model", "Show the active model and its status", Everywhere),
@@ -24,7 +25,7 @@ pub const COMMANDS: [(&str, &str, Place); 19] = [
     ("!status", "Show what is running: the task, and for local also CPU, GPU, memory and temperatures", Everywhere),
     ("!stop", "Stop the running task and keep the model or session", Everywhere),
     ("!start <folder> [flags]", "Start a session in a folder. The agent's own flags work, such as --yolo, \
-      --dangerously-skip-permissions, --model, or -c to continue the latest one", Agents),
+      --dangerously-skip-permissions, --model, or -c to continue the latest one. --home <folder> uses another home of the agent", Agents),
     ("!sessions", "List active and recent sessions", Agents),
     ("!bind", "Join the running session", Agents),
     ("!bind <number, id or title>", "Join that session", Agents),
@@ -41,6 +42,8 @@ static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid pattern")
 });
 static SEARCH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A(?:-s|--search|[—–]s)\s+(.+)\z").expect("valid pattern"));
+
+static HOME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A\S+[ \t]+(?:--|[—–])home(?:[ \t=].*)?\z").expect("valid pattern"));
 
 pub fn command_list(for_agent: bool) -> String {
     let lines = COMMANDS.iter().filter(|(_, _, place)| for_agent || *place == Everywhere);
@@ -88,6 +91,7 @@ pub fn parse_command(text: &str) -> Option<Command> {
     let Some(argument) = found.get(2).map(|m| m.as_str().trim()) else { return Some((name, None)) };
     let argument = match name.as_str() {
         "provider" | "model" if !argument.contains(char::is_whitespace) => argument,
+        "provider" if HOME.is_match(argument) => argument,
         "models" => SEARCH.captures(argument)?.get(1)?.as_str(),
         "start" | "bind" => argument,
         _ => return None,
@@ -344,10 +348,11 @@ mod tests {
         for (text, expected) in [
             (" !Stop \n", "stop|"), ("!providers", "provider|"), ("!model  a-b", "model|a-b"),
             ("!models —s Gem ma", "models|Gem ma"), ("!start ~/a b --yolo", "start|~/a b --yolo"), ("!bind 2", "bind|2"),
+            ("!provider claude —home ~/a b", "provider|claude —home ~/a b"),
         ] {
             assert_eq!(parse(text).as_deref(), Some(expected), "{text}");
         }
-        for text in ["!stop now", "please !stop", "!models x", "!model a b", "!nope", "!stop\nx", "!"] {
+        for text in ["!stop now", "please !stop", "!models x", "!model a b", "!provider a b", "!provider a --homes b", "!nope", "!stop\nx", "!"] {
             assert_eq!(parse(text), None, "{text}");
         }
         assert!(only_for_agents("bind") && only_for_agents("usage"));
