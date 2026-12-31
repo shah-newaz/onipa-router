@@ -1,0 +1,243 @@
+<p align="center">
+  <img src="assets/logo.png" alt="Onipa logo" width="240">
+</p>
+
+<h1 align="center">Onipa</h1>
+
+<p align="center">
+  <b>One address for all your local models and coding agents.</b><br>
+  Switch models, start agents and check your machine from any chat app, by sending a message.
+</p>
+
+## The problem
+
+Running models at home gets messy quickly:
+
+- **Every model is its own server**, with its own command, port and name. Changing models means changing every app.
+- **Most computers fit one large model at a time.** To switch, you go back to that computer, stop one server and
+  start another.
+- **Away from the keyboard you are stuck.** Your phone can chat with a model, but it cannot load a different one, stop
+  a runaway task or tell you why nothing answers.
+- **Coding agents live in a terminal.** You cannot easily follow or continue that work from the sofa.
+
+Onipa puts one address in front of all of it. Your apps are set up once, with the model name `onipa`. Everything else
+happens in the chat:
+
+```text
+You    !models
+Onipa  Available models:
+       - gemma (running)
+       - qwen-image
+
+You    !model qwen-image
+Onipa  Model switched to qwen-image!
+
+You    a lighthouse at dusk
+Onipa  (the picture)
+
+You    !provider claude
+You    !start ~/apps/website
+Onipa  Session started. Your next messages go to it.
+
+You    Fix the failing test
+Onipa  > Bash: npm test
+       The agent needs you: allow Bash? Send !approve or !deny.
+```
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Chat apps, IDEs and scripts<br>on your laptop or phone] -->|one address,<br>one API key| O((Onipa))
+    O -->|"!provider local"| M[The running model server<br>llama-server, sd-server, Splash, ...]
+    O -->|"!provider hermes, claude, agy"| G[Coding agents<br>Hermes, Claude Code, Antigravity]
+    C[config.yml] -.-> O
+```
+
+1. Onipa runs in the background and listens on port 9901. It speaks the OpenAI API (chat completions, responses,
+   completions, images) and the Anthropic messages API.
+2. A message that is a `!command` is answered by Onipa itself. The command and its reply are later removed from the
+   chat history, so no model ever sees them.
+3. Everything else goes to the running model, and the answer is streamed back as it arrives. Tools, effort levels and
+   images pass through. Only the model name is changed to the one that server knows, plus a few fixes for chat items
+   that some servers refuse.
+4. `!model <name>` stops the running server, starts the next one and answers when it is ready.
+5. With an agent active, messages go to a session of that agent in a folder of your choice, and you see its work live.
+
+If Onipa crashes, it restarts itself and takes over the model that is still running.
+
+## Install
+
+For macOS and Linux, on ARM or Intel/AMD. Onipa does not include models or model servers; it starts the ones you have.
+
+**1. Download** the program from the [latest release](https://github.com/shah-newaz/onipa-router/releases/latest):
+
+| System | Archive |
+|---|---|
+| Mac with Apple silicon | `onipa-macos-arm64.tar.gz` |
+| Mac with Intel | `onipa-macos-x86_64.tar.gz` |
+| Linux, Intel/AMD | `onipa-linux-x86_64.tar.gz` |
+| Linux, ARM | `onipa-linux-arm64.tar.gz` |
+
+```sh
+curl -fL https://github.com/shah-newaz/onipa-router/releases/latest/download/onipa-macos-arm64.tar.gz | tar xz
+```
+
+**2. Install** it:
+
+```sh
+./onipa --install            # to /usr/local/bin, asks for your password
+./onipa --install --user     # or to ~/.local/bin, without a password
+```
+
+It tells you what to do if that folder is not on your `PATH`.
+
+**3. Set up and start:**
+
+```sh
+onipa --config               # add your models
+onipa --start                # start it and show its addresses
+onipa --key                  # the API key for your apps
+onipa --install-service      # optional: start it whenever you log in
+```
+
+**4. Connect your apps.** Use the address from `onipa --start` (such as `http://<your computer>:9901/v1`), the API key,
+and the model `onipa`. Then send `!commands`.
+
+<details>
+<summary>Build it from source instead</summary>
+
+You need a current [Rust](https://rustup.rs) (1.89 or newer).
+
+```sh
+git clone https://github.com/shah-newaz/onipa-router
+cd onipa-router
+cargo build --release
+./target/release/onipa --install
+```
+</details>
+
+<details>
+<summary>macOS says the program cannot be opened</summary>
+
+The program is not signed by Apple, so a copy downloaded with a browser is blocked. Allow it with
+`xattr -d com.apple.quarantine onipa`. Downloading with `curl` avoids this.
+</details>
+
+## Add a model
+
+`onipa --config` opens `~/.config/onipa/config.yml`. Each model needs a name, a port and the command that starts it:
+
+```yaml
+models:
+  - name: gemma
+    command: llama-server -m ~/models/gemma.gguf --alias gemma --port 9982 --jinja
+    port: 9982
+    engine: llama.cpp
+
+  - name: on-another-computer   # no command: Onipa only forwards to it
+    host: 192.168.0.50
+    port: 8080
+```
+
+- The name must be the model ID that the server reports in `/v1/models`.
+- New models work with the next `!command`. Other changes need `onipa --restart`.
+- Commands run without a shell: `~` and `$NAME` work, aliases and shell functions do not.
+- Whatever listens on the port of a model that has a `command` is treated as that server. A switch or `!shutdown` stops
+  it, also if you started it by hand.
+- The comments in the file explain the other settings, such as environment variables and helper programs.
+
+## Chat commands
+
+A command must be the whole message.
+
+| Command | Effect |
+|---|---|
+| `!commands` | List the commands |
+| `!models`, `!models -s <text>` | List or search the models |
+| `!model`, `!model <name>` | Show the active model, or switch |
+| `!status` | Running tasks, CPU, GPU, memory and temperatures |
+| `!stop` | Stop the running task, keep the model or session |
+| `!shutdown` | Stop the model servers, or all sessions of the active agent |
+| `!provider`, `!provider <name>` | Show or switch between `local`, `hermes`, `claude` and `agy` |
+
+With an agent active:
+
+| Command | Effect |
+|---|---|
+| `!start <folder> [flags]` | Start a session; `-c` continues the latest one in that folder |
+| `!sessions`, `!bind <number>` | List sessions and join one, also one that is open in a terminal |
+| `!approve`, `!deny` | Answer when the agent asks for permission |
+| `!detach` | Leave the session; it keeps running |
+| `!usage` | Show usage and limits |
+
+## Agents
+
+`!provider hermes`, `!provider claude` or `!provider agy` (Antigravity) sends all further messages, from every device,
+to that agent. `!provider local` goes back to the local models. Onipa uses the agents you already have installed and
+signed in to.
+
+| | Hermes | Claude Code | Antigravity |
+|---|---|---|---|
+| How it runs | Hermes's own local gateway | One `claude` process per session | One `agy acp` process per session |
+| Session open in a terminal | Joined live; both show it | Taken over after `!confirm` | Taken over after `!confirm` |
+| Message while it works | Yes | Yes | No, wait or `!stop` |
+| Images | No | Yes | Yes |
+| Flags for `!start` | `--yolo --model --provider --reasoning -c` | Claude's own flags | `--dangerously-skip-permissions --model --mode --effort --agent --add-dir -c` |
+
+- `!detach` leaves a session running. `onipa --stop` ends the Claude and Antigravity sessions that onipa runs, and any
+  task in progress; the conversations stay saved and can be resumed anywhere.
+- Hermes keeps running on its own after onipa stops if a task is still in progress.
+
+## Terminal commands
+
+| Command | Effect |
+|---|---|
+| `onipa --start`, `--stop`, `--restart` | Run it in the background |
+| `onipa --status` | Show whether it runs, its addresses, the active model, and mistakes in the config |
+| `onipa --foreground` | Show live output; Ctrl+C returns it to the background |
+| `onipa --config` | Open the config file |
+| `onipa --commands` | List the chat commands |
+| `onipa --key`, `--key --set "..."` | Show the API key, or use your own |
+| `onipa --install-service`, `--uninstall-service` | Start it at login, or stop doing that (launchd or systemd) |
+| `onipa --uninstall` | Remove the program and the service, keep your settings |
+
+They also work without the dashes, such as `onipa start`.
+
+## Security and privacy
+
+- **Keep the API key secret.** Through the agents, anyone who has it can run commands on your computer. Every request
+  needs it, except `/health` and links to generated images. With `require_api_key: false` nobody needs it.
+- **The connection is not encrypted.** Use Onipa in a network you trust or through a VPN. Do not open its port to the
+  internet.
+- **Model servers have their own ports,** which this key does not protect. Let them listen on `127.0.0.1`.
+- **Onipa does not log prompts.** Its logs hold the address, path and status of requests. If a server quotes your
+  message in an error, those words are masked. The model servers' own output is saved too, and what they print is up to
+  them.
+
+Settings and the key are in `~/.config/onipa`, logs and state in `~/.local/state/onipa`. `XDG_CONFIG_HOME` and
+`XDG_STATE_HOME` are respected, and `ONIPA_HOME=<folder>` keeps everything in one folder.
+
+## Development
+
+```sh
+cargo build --release                       # target/release/onipa
+cargo test
+python3 tests/regression.py <onipa>         # routing, commands, streaming, switching, with fake models
+python3 tests/passthrough.py <onipa>        # effort, tool and thinking fields arrive unchanged
+tests/service.sh <onipa> [login]            # crash recovery; "login" tests launchd or systemd
+```
+
+A static Linux program can also be built on a Mac: `cargo build --release --target x86_64-unknown-linux-musl`.
+
+To release, publish a GitHub release with a tag such as `v1.0.0`. The
+[workflow](.github/workflows/release.yml) then builds all four programs and attaches them.
+
+| Source | |
+|---|---|
+| `main.rs`, `install.rs`, `service.rs` | Terminal commands, installation, background service |
+| `gateway.rs`, `replies.rs`, `adapt.rs` | HTTP and forwarding, `!commands`, request fixes |
+| `backends.rs`, `process.rs`, `client.rs` | Model servers |
+| `agents/` | Agents. To add one, implement `Provider` and list it in `agents/mod.rs` and `config.rs` |
+| `config.rs`, `template.yml`, `paths.rs`, `access.rs` | Settings and the key |
+| `metrics.rs`, `errorlog.rs` | Hardware readings, error log |
