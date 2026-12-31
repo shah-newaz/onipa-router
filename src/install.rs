@@ -68,7 +68,8 @@ pub fn install(only_user: bool) -> Result<(), String> {
     if std::env::var_os("SUDO_USER").is_none() { // under sudo it would belong to root
         create_config()?;
     }
-    println!("Next:\n  onipa --config           add your models\n  onipa --start            start it\n  \
+    println!("Next:\n  onipa --add-local-model  add a model by answering a few questions\n  \
+              onipa --config           change the settings; the models in a new file are placeholders\n  onipa --start            start it\n  \
               onipa --install-service  start it whenever you log in\n  onipa --key              show the API key for your apps");
     Ok(())
 }

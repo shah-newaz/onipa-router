@@ -95,7 +95,7 @@ It tells you what to do if that folder is not on your `PATH`.
 **3. Set up and start:**
 
 ```sh
-onipa --config               # add your models
+onipa --add-local-model      # add a model by answering a few questions
 onipa --start                # start it and show its addresses
 onipa --key                  # the API key for your apps
 onipa --install-service      # optional: start it whenever you log in
@@ -126,14 +126,37 @@ The program is not signed by Apple, so a copy downloaded with a browser is block
 
 ## Add a model
 
-`onipa --config` opens `~/.config/onipa/config.yml`. Each model needs a name, a port and the command that starts it:
+```sh
+onipa --add-local-model
+```
+
+It asks for the command that starts the model's server, and suggests the name, port and other settings from it. It shows
+the result before it saves, and leaves the rest of your config file as it is:
+
+```text
+Should onipa start the model's server on this computer? (n: it already runs somewhere) [Y/n]:
+Command: llama-server -m ~/models/gemma.gguf --alias gemma --port 9982 --jinja
+Name [gemma]:
+Port the server listens on [9982]:
+Path that answers 200 once it is ready [/health]:
+Can the model see images? [y/N]:
+Does it need another program running first? [y/N]:
+```
+
+> [!IMPORTANT]
+> **The models in a new config file are placeholders.** They are real setups for Splash, llama.cpp and
+> stable-diffusion.cpp that show what is possible, but the model files they name are not on your computer, so
+> `!model` cannot start them. Replace them with your own or delete them.
+
+You can also edit the file yourself. `onipa --config` opens `~/.config/onipa/config.yml`
+([the default file](src/template.yml)). Each model needs a name, a port and the command that starts it:
 
 ```yaml
 models:
   - name: gemma
-    command: llama-server -m ~/models/gemma.gguf --alias gemma --port 9982 --jinja
     port: 9982
     engine: llama.cpp
+    command: llama-server -m ~/models/gemma.gguf --alias gemma --port 9982 --jinja
 
   - name: on-another-computer   # no command: Onipa only forwards to it
     host: 192.168.0.50
@@ -196,6 +219,7 @@ signed in to.
 | `onipa --start`, `--stop`, `--restart` | Run it in the background |
 | `onipa --status` | Show whether it runs, its addresses, the active model, and mistakes in the config |
 | `onipa --foreground` | Show live output; Ctrl+C returns it to the background |
+| `onipa --add-local-model` | Add a model by answering a few questions |
 | `onipa --config` | Open the config file |
 | `onipa --commands` | List the chat commands |
 | `onipa --key`, `--key --set "..."` | Show the API key, or use your own |
@@ -225,6 +249,7 @@ cargo build --release                       # target/release/onipa
 cargo test
 python3 tests/regression.py <onipa>         # routing, commands, streaming, switching, with fake models
 python3 tests/passthrough.py <onipa>        # effort, tool and thinking fields arrive unchanged
+python3 tests/add_model.py <onipa>          # the questions of --add-local-model, and loading the result
 tests/service.sh <onipa> [login]            # crash recovery; "login" tests launchd or systemd
 ```
 
@@ -235,7 +260,7 @@ To release, publish a GitHub release with a tag such as `v1.0.0`. The
 
 | Source | |
 |---|---|
-| `main.rs`, `install.rs`, `service.rs` | Terminal commands, installation, background service |
+| `main.rs`, `install.rs`, `service.rs`, `add_model.rs` | Terminal commands, installation, background service, `--add-local-model` |
 | `gateway.rs`, `replies.rs`, `adapt.rs` | HTTP and forwarding, `!commands`, request fixes |
 | `backends.rs`, `process.rs`, `client.rs` | Model servers |
 | `agents/` | Agents. To add one, implement `Provider` and list it in `agents/mod.rs` and `config.rs` |
