@@ -296,7 +296,7 @@ impl Backends {
         let lines: Vec<String> = config.names().iter().filter(|n| n.to_lowercase().contains(&wanted))
             .map(|n| format!("- {n}{}", if active.as_deref() == Some(n) { " (running)" } else { "" })).collect();
         let mut text = match (lines.is_empty(), config.models.is_empty()) {
-            (_, true) => "No models are set up yet. Add them with onipa --config.".to_string(),
+            (_, true) => "No models are set up yet. Add one with onipa --add-local-model.".to_string(),
             (true, _) => "No model matches that.".to_string(),
             _ => format!("Available models:\n{}", lines.join("\n")),
         };

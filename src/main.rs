@@ -1,6 +1,7 @@
 //! Onipa: one address for your local models and coding agents. See README.md.
 
 mod access;
+mod add_model;
 mod adapt;
 mod agents;
 mod backends;
@@ -26,6 +27,7 @@ onipa: one address for your local models and coding agents
   onipa --status             show whether it runs, its addresses and the active model
   onipa --foreground         show its live output; Ctrl+C returns it to the background
 
+  onipa --add-local-model    add a model by answering a few questions
   onipa --config             open the config file: models, ports, agents
   onipa --commands           show the !commands that apps can send
   onipa --key                show the API key that apps need
@@ -91,6 +93,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
         ("version" | "-V", []) => println!("onipa {}", env!("CARGO_PKG_VERSION")),
         ("commands", []) => show_commands(),
         ("key", rest) => return key(rest),
+        ("add-local-model", []) => return add_model::run(),
         ("config", []) => return install::edit_config(),
         ("install", []) => return install::install(false),
         ("install", ["user"]) => return install::install(true),

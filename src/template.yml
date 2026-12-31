@@ -1,4 +1,10 @@
-# Onipa configuration. Changes to models are used by the next !command.
+# Onipa configuration.
+#
+# The models below are PLACEHOLDERS: they show working setups, but the files they name are not on
+# your computer. Replace them with your own, or delete them. onipa --add-local-model asks a few
+# questions and adds a model for you.
+#
+# Changes to models are used by the next !command.
 # After other changes run: onipa --restart
 
 name: onipa            # the model name that apps use
@@ -33,26 +39,80 @@ stop_grace_seconds: 20       # how long a server may take to exit before it is k
 #   keep_host  optional: true passes on the address the app used, for servers that build links
 #   helpers    optional programs the model needs, started before it and stopped with it
 models:
-  #- name: my-model
-  #  command: >-
-  #    llama-server -m ~/models/my-model.gguf --alias my-model
-  #    --host 127.0.0.1 --port 9982 -c 65536 --jinja
-  #  port: 9982
-  #  engine: llama.cpp
-  #  text_only: true
+  # Muse with vision. Needs more GPU memory than macOS allows by default:
+  # sudo sysctl iogpu.wired_limit_mb=19456 (until the next restart of the Mac)
+  - name: muse-glimmer-1.5-chips
+    port: 9981
+    ready: /ready
+    engine: splash
+    command: >-
+      splash serve
+      --model local/muse-glimmer-1.5-chips
+      --model-dir ~/models/Muse-Glimmer-CHiPS-GSQ-RCO-IQ3_S/Muse-Glimmer-1.5-30B-GSQ-RCO-CHiPS-Abliterated-IQ3_S.gguf
+      --draft-model ~/models/experiments/muse-glimmer-dflash2
+      --mmproj ~/models/Muse-Glimmer-CHiPS-GSQ-RCO-IQ3_S/mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf
+      --served-model-name muse-glimmer-1.5-chips
+      --announce-served-name
+      --host 127.0.0.1 --port 9981
+      --max-context 65536 --max-concurrent-requests 1
+      --sampling-default temperature=1.0 --sampling-default top_p=0.95
+      --sampling-default top_k=64 --sampling-default min_p=0.0
+      --request-timeout 3600
 
-  #- name: my-image-model
-  #  command: python3 ~/models/image-gateway/gateway.py
-  #  port: 9983
-  #  helpers:
-  #    - name: engine
-  #      command: ~/stable-diffusion.cpp/sd-server --listen-port 9984
-  #      port: 9984
-  #      ready: /v1/models
+  # Muse, text only.
+  - name: muse-glimmer-1.5-chips-to
+    port: 9981
+    ready: /ready
+    engine: splash
+    text_only: true
+    command: >-
+      splash serve
+      --model local/muse-glimmer-1.5-chips-text
+      --model-dir ~/models/Muse-Glimmer-CHiPS-GSQ-RCO-IQ3_S/Muse-Glimmer-1.5-30B-GSQ-RCO-CHiPS-Abliterated-IQ3_S.gguf
+      --draft-model ~/models/experiments/muse-glimmer-dflash2
+      --language-only
+      --served-model-name muse-glimmer-1.5-chips-to
+      --announce-served-name
+      --host 127.0.0.1 --port 9981
+      --max-context 65536 --max-concurrent-requests 1
+      --sampling-default temperature=1.0 --sampling-default top_p=0.95
+      --sampling-default top_k=64 --sampling-default min_p=0.0
+      --request-timeout 3600
 
-  #- name: model-on-another-computer
-  #  host: 192.168.0.50
-  #  port: 8080
+  - name: gemma-4-to
+    port: 9982
+    engine: llama.cpp
+    text_only: true
+    env:
+      LLAMA_ARG_LOG_VERBOSITY: 1   # keeps prompts out of its log
+    command: >-
+      llama-server
+      -m ~/models/Gemma4-Fable5/Huihui-gemma-4-12B-agentic-fable5-abliterated.Q4_K_M.gguf
+      --alias gemma-4-to
+      --host 127.0.0.1 --port 9982
+      -ngl 99 -c 65536 -np 1 -fa on
+      --cache-type-k q8_0 --cache-type-v q8_0
+      --jinja --temp 0.8 --top-p 0.95 --top-k 20 --min-p 0.0
+
+  # Image generation: a Python gateway on 9983, and sd-server on 9984 behind it.
+  - name: qwen-omni
+    port: 9983
+    keep_host: true
+    cancel: /cancel
+    command: python3 ~/models/Qwen-Image-2.1-Omni/gateway/gateway.py
+    helpers:
+      - name: engine
+        port: 9984
+        ready: /v1/models
+        command: >-
+          ~/stable-diffusion.cpp/sd-server
+          --listen-ip 127.0.0.1 --listen-port 9984
+          --diffusion-model ~/models/Qwen-Image-2.1-Omni/diffusion_models/omni_v0.2/qwen-image-2.1-omni-v0.2-Q4_K_M.gguf
+          --vae ~/models/Qwen-Image-2.1-Omni/vae/vae/qwen_image_2.1_vae_bf16.safetensors
+          --llm ~/models/Qwen-Image-2.1-Omni/text_encoders/Qwen3VL-8B-Instruct-Q4_K_M.gguf
+          --llm_vision ~/models/Qwen-Image-2.1-Omni/text_encoders/mmproj-Qwen3VL-8B-Instruct-F16.gguf
+          --lora-model-dir ~/models/Qwen-Image-2.1-Omni/loras/omni_v0.2
+          --output-dir ~/models/Qwen-Image-2.1-Omni/output
 
 # Coding agents for !provider. Remove one to turn it off.
 #   command   program to run, if it is not on the path
@@ -61,9 +121,16 @@ models:
 agents:
   hermes:
     command: hermes
+
   claude:
     command: claude
     data: ~/.claude
-  agy:
+    # For a second account with its own settings folder:
+    # data: ~/.claude-personal
+    # env:
+    #   CLAUDE_CONFIG_DIR: ~/.claude-personal
+    #   ANTHROPIC_API_KEY: null
+
+  agy:   # Antigravity
     command: agy
     data: ~/.gemini/antigravity-cli

@@ -182,7 +182,7 @@ impl Config {
 }
 
 /// Split a command like a shell does. No shell runs, so `|`, `>` and `*` mean nothing.
-fn words(command: &str) -> Result<Vec<String>, String> {
+pub fn words(command: &str) -> Result<Vec<String>, String> {
     let words = shell_words::split(command).map_err(|_| "the quotes in the command do not match".to_string())?;
     if words.is_empty() { Err("the command is empty".into()) } else { Ok(words) }
 }
@@ -247,16 +247,7 @@ mod tests {
     #[test]
     fn template_is_valid() {
         let config = Config::parse(TEMPLATE).unwrap();
-        assert!(config.models.is_empty() && config.require_api_key);
-    }
-
-    /// The examples in the template must work when someone removes the "#".
-    #[test]
-    fn template_examples_are_valid() {
-        let text: String = TEMPLATE.lines().map(|l| l.strip_prefix("  #- ").map_or_else(
-            || l.strip_prefix("  #  ").map_or_else(|| l.to_string(), |r| format!("    {r}")),
-            |r| format!("  - {r}")) + "\n").collect();
-        assert!(Config::parse(&text).unwrap().models.len() >= 3, "{text}");
+        assert!(config.models.len() == 4 && config.agents.len() == 3 && config.require_api_key);
     }
 
     #[test]

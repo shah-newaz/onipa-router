@@ -264,7 +264,7 @@ pub fn status() -> Result<(), String> {
         println!("  Model:    {}", status["switching_to"].as_str().or(status["model"].as_str()).unwrap_or("none"));
     }
     println!("Starts when you log in: {}", if manager::is_installed() { "yes" } else { "no (onipa --install-service)" });
-    println!("Models: {}", if config.models.is_empty() { "none yet, add them with onipa --config".into() } else { config.names().join(", ") });
+    println!("Models: {}", if config.models.is_empty() { "none yet, add one with onipa --add-local-model".into() } else { config.names().join(", ") });
     println!("Config: {}\nLogs:   {}", paths::config().display(), paths::logs().display());
     Ok(())
 }
