@@ -29,9 +29,9 @@ onipa: one address for your local models and coding agents
   onipa --foreground         show its live output; Ctrl+C returns it to the background
 
   onipa --dangerously-expose-tunnel
-                             expose the gateway through a free DNS/tunnel service (default: sslip.io)
+                             expose the gateway through a free tunnel service (default: localhost.run)
   onipa --tunnel-provider <name>
-                             provider for the tunnel: sslip.io, cloudflare, or localhost.run
+                             provider: localhost.run, pinggy.io, cloudflare, or sslip.io
   onipa --stop-tunnel        close an active tunnel
 
   onipa --add-local-model    add a model by answering a few questions
@@ -99,7 +99,7 @@ fn parse_tunnel_flags(arguments: &[String]) -> Result<(bool, Option<tunnel::Prov
         }
         if stripped == "tunnel-provider" {
             let value = arguments.get(index + 1).ok_or(
-                "Missing value for --tunnel-provider. Choose one of: sslip.io, cloudflare, localhost.run",
+                "Missing value for --tunnel-provider. Choose one of: localhost.run, pinggy.io, cloudflare, sslip.io",
             )?;
             provider = Some(tunnel::Provider::parse(value)?);
             index += 2;
@@ -135,7 +135,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
     if tunnel_provider.is_some() && !expose_tunnel {
         return Err("--tunnel-provider requires --dangerously-expose-tunnel.".into());
     }
-    let provider = tunnel_provider.unwrap_or(tunnel::Provider::Sslip);
+    let provider = tunnel_provider.unwrap_or(tunnel::Provider::LocalhostRun);
     match (command, &words[words.len().min(1)..]) {
         ("expose-tunnel", []) => {
             install::create_config()?;

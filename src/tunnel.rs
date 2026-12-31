@@ -25,31 +25,37 @@ static CLOUDFLARE_URL: LazyLock<Regex> = LazyLock::new(|| {
 static LHR_HOST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[a-z0-9-]+(?:\.app)?\.lhr\.life").expect("valid pattern")
 });
+static PINGGY_URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"https://[a-z0-9-]+\.[a-z0-9.-]*pinggy(?:-free)?\.(?:link|io)").expect("valid pattern")
+});
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provider {
-    Sslip,
-    Cloudflare,
     LocalhostRun,
+    Pinggy,
+    Cloudflare,
+    Sslip,
 }
 
 impl Provider {
     pub fn parse(raw: &str) -> Result<Self, String> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "sslip" | "sslip.io" => Ok(Self::Sslip),
-            "cloudflare" | "trycloudflare" | "cloudflared" => Ok(Self::Cloudflare),
             "localhost.run" | "localhostrun" | "lhr" | "lhr.life" => Ok(Self::LocalhostRun),
+            "pinggy" | "pinggy.io" | "a.pinggy.io" => Ok(Self::Pinggy),
+            "cloudflare" | "trycloudflare" | "cloudflared" => Ok(Self::Cloudflare),
+            "sslip" | "sslip.io" => Ok(Self::Sslip),
             other => Err(format!(
-                "Unknown tunnel provider {other:?}. Choose one of: sslip.io (default), cloudflare, localhost.run"
+                "Unknown tunnel provider {other:?}. Choose one of: localhost.run (default), pinggy.io, cloudflare, sslip.io"
             )),
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Sslip => "sslip.io",
-            Self::Cloudflare => "cloudflare",
             Self::LocalhostRun => "localhost.run",
+            Self::Pinggy => "pinggy.io",
+            Self::Cloudflare => "cloudflare",
+            Self::Sslip => "sslip.io",
         }
     }
 }
@@ -224,6 +230,10 @@ fn extract_cloudflare_url(log: &str) -> Option<String> {
 
 fn extract_lhr_url(log: &str) -> Option<String> {
     LHR_HOST.find_iter(log).last().map(|m| format!("https://{}", m.as_str()))
+}
+
+fn extract_pinggy_url(log: &str) -> Option<String> {
+    PINGGY_URL.find_iter(log).last().map(|m| m.as_str().to_string())
 }
 
 fn start_sslip(config: &Config) -> Result<State, String> {
@@ -404,14 +414,70 @@ fn start_localhost_run(config: &Config) -> Result<State, String> {
     Err(format!("localhost.run did not give a URL within {WAIT_SECONDS} seconds:\n{detail}"))
 }
 
+fn start_pinggy(config: &Config) -> Result<State, String> {
+    let path = search_path(config);
+    let ssh = config::find_program("ssh", &path).ok_or("ssh was not found. It is required for pinggy.io tunnels.")?;
+    let (log, offset) = open_log()?;
+    let log_err = log.try_clone().map_err(|e| e.to_string())?;
+    let forward = format!("0:{}:{}", own_address(config), config.port);
+    let mut command = Command::new(ssh);
+    command
+        .args([
+            "-T",
+            "-p",
+            "443",
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+            "-o",
+            "ServerAliveInterval=30",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-R",
+            &forward,
+            "a.pinggy.io",
+        ])
+        .stdin(Stdio::null())
+        .stdout(log)
+        .stderr(log_err);
+    let mut child = process::own_group(&mut command)
+        .spawn()
+        .map_err(|e| format!("ssh did not start: {e}"))?;
+    let pid = child.id() as i32;
+
+    let deadline = Instant::now() + Duration::from_secs(WAIT_SECONDS);
+    while Instant::now() < deadline {
+        let output = read_log_since(offset);
+        if let Some(base_url) = extract_pinggy_url(&output) {
+            return Ok(State {
+                provider: Provider::Pinggy.name().into(),
+                url: format!("{base_url}/v1"),
+                base_url,
+                pid: Some(pid),
+                scheme: "https".into(),
+                note: Some("Free tier URLs are temporary and change when restarted.".into()),
+                started_at: now_stamp(),
+            });
+        }
+        if child.try_wait().ok().flatten().is_some() {
+            let detail = last_lines(&output, 8);
+            return Err(format!("pinggy.io stopped before giving a URL:\n{detail}"));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    stop_pid(pid);
+    let detail = last_lines(&read_log_since(offset), 8);
+    Err(format!("pinggy.io did not give a URL within {WAIT_SECONDS} seconds:\n{detail}"))
+}
+
 /// Start (or replace) the tunnel using the given provider, save state, and print status + warnings.
 pub fn start(provider: Provider) -> Result<State, String> {
     let config = Config::load()?;
     let _ = stop();
     let state = match provider {
-        Provider::Sslip => start_sslip(&config)?,
-        Provider::Cloudflare => start_cloudflare(&config)?,
         Provider::LocalhostRun => start_localhost_run(&config)?,
+        Provider::Pinggy => start_pinggy(&config)?,
+        Provider::Cloudflare => start_cloudflare(&config)?,
+        Provider::Sslip => start_sslip(&config)?,
     };
     save_state(&state)?;
     print_activated(&config, &state);
@@ -448,12 +514,14 @@ mod tests {
 
     #[test]
     fn parses_providers() {
-        assert_eq!(Provider::parse("sslip").unwrap(), Provider::Sslip);
-        assert_eq!(Provider::parse("sslip.io").unwrap(), Provider::Sslip);
-        assert_eq!(Provider::parse("cloudflare").unwrap(), Provider::Cloudflare);
-        assert_eq!(Provider::parse("trycloudflare").unwrap(), Provider::Cloudflare);
         assert_eq!(Provider::parse("localhost.run").unwrap(), Provider::LocalhostRun);
         assert_eq!(Provider::parse("lhr").unwrap(), Provider::LocalhostRun);
+        assert_eq!(Provider::parse("pinggy").unwrap(), Provider::Pinggy);
+        assert_eq!(Provider::parse("pinggy.io").unwrap(), Provider::Pinggy);
+        assert_eq!(Provider::parse("cloudflare").unwrap(), Provider::Cloudflare);
+        assert_eq!(Provider::parse("trycloudflare").unwrap(), Provider::Cloudflare);
+        assert_eq!(Provider::parse("sslip").unwrap(), Provider::Sslip);
+        assert_eq!(Provider::parse("sslip.io").unwrap(), Provider::Sslip);
         assert!(Provider::parse("unknown").is_err());
     }
 
@@ -473,5 +541,7 @@ mod tests {
         );
         let lhr = "tunneled with tls termination, https://abc123.app.lhr.life\n";
         assert_eq!(extract_lhr_url(lhr).as_deref(), Some("https://abc123.app.lhr.life"));
+        let pinggy = "http://rnwos-1-2-3-4.a.free.pinggy.link\nhttps://rnwos-1-2-3-4.a.free.pinggy.link\n";
+        assert_eq!(extract_pinggy_url(pinggy).as_deref(), Some("https://rnwos-1-2-3-4.a.free.pinggy.link"));
     }
 }
