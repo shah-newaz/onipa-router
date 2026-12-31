@@ -1,7 +1,7 @@
 //! Runs the gateway in the background and restarts it whenever it dies.
 
 use crate::config::Config;
-use crate::{access, paths, process};
+use crate::{access, paths, process, tunnel};
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -196,11 +196,16 @@ pub fn start() -> Result<(), String> {
 }
 
 pub fn stop() -> Result<(), String> {
+    let stopped_tunnel = tunnel::stop()?;
     if !is_running() {
-        println!("onipa is not running.");
+        if stopped_tunnel {
+            println!("Tunnel stopped. onipa is not running.");
+        } else {
+            println!("onipa is not running.");
+        }
         return Ok(());
     }
-    println!("Stopping onipa, and the model and agents it started...");
+    println!("Stopping onipa, and the model, agents and tunnel it started...");
     end()?;
     println!("onipa is stopped.");
     if manager::is_installed() {
@@ -262,6 +267,9 @@ pub fn status() -> Result<(), String> {
         println!("{}", addresses(&config));
         println!("  Provider: {}", status["provider"].as_str().unwrap_or("unknown"));
         println!("  Model:    {}", status["switching_to"].as_str().or(status["model"].as_str()).unwrap_or("none"));
+    }
+    if let Some(tunnel) = tunnel::active() {
+        tunnel::print_status_lines(&tunnel);
     }
     println!("Starts when you log in: {}", if manager::is_installed() { "yes" } else { "no (onipa --install-service)" });
     println!("Models: {}", if config.models.is_empty() { "none yet, add one with onipa --add-local-model".into() } else { config.names().join(", ") });
