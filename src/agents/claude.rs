@@ -299,8 +299,8 @@ fn conversations(folder: &Path) -> Vec<(String, PathBuf, f64)> {
 
 impl Claude {
     pub fn new(settings: &Agent, config: &Config) -> Self {
-        let launcher = Launcher::new("Claude Code", "claude", settings, config);
-        let projects = launcher.data("~/.claude").join("projects");
+        let launcher = Launcher::new("Claude Code", "claude", "~/.claude", HomeSetting::Variable("CLAUDE_CONFIG_DIR"), settings, config);
+        let projects = launcher.home.join("projects");
         Self { launcher, projects }
     }
 
@@ -341,6 +341,10 @@ async fn ask_usage(helper: &ClaudeSession) -> Result<String> {
 impl Provider for Claude {
     fn label(&self) -> &'static str {
         self.launcher.label
+    }
+
+    fn home(&self) -> &Path {
+        &self.launcher.home
     }
 
     async fn sessions(&self) -> Result<Vec<Item>> {

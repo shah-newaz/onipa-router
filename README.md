@@ -9,6 +9,23 @@
   Switch models, start agents and check your machine from any chat app, by sending a message.
 </p>
 
+<table align="center">
+  <tr>
+    <td align="center" width="420">
+      <h3>📱 Looking for an Android client to chat with your local LLMs?</h3>
+      <p>Try <a href="https://github.com/shah-newaz/onipa-android"><b>Onipa Android</b></a>, the companion app.<br>
+      Point it at your Onipa address and send <code>!commands</code> from your phone.</p>
+      <p><a href="https://github.com/shah-newaz/onipa-android"><b>Get Onipa Android →</b></a></p>
+    </td>
+    <td>
+      <a href="https://github.com/shah-newaz/onipa-android"><img src="assets/android-light.png" alt="Onipa Android: a chat with a code block, light theme" width="190"></a>
+    </td>
+    <td>
+      <a href="https://github.com/shah-newaz/onipa-android"><img src="assets/android-dark.png" alt="Onipa Android: the same chat, dark theme" width="190"></a>
+    </td>
+  </tr>
+</table>
+
 ## The problem
 
 Running models at home gets messy quickly:
@@ -183,6 +200,7 @@ A command must be the whole message.
 | `!stop` | Stop the running task, keep the model or session |
 | `!shutdown` | Stop the model servers, or all sessions of the active agent |
 | `!provider`, `!provider <name>` | Show or switch between `local`, `hermes`, `claude` and `agy` |
+| `!provider <name> --home <folder>` | Switch to an agent with [another home](#another-home) |
 
 With an agent active:
 
@@ -207,6 +225,30 @@ signed in to.
 | Message while it works | Yes | Yes | No, wait or `!stop` |
 | Images | No | Yes | Yes |
 | Flags for `!start` | `--yolo --model --provider --reasoning -c` | Claude's own flags | `--dangerously-skip-permissions --model --mode --effort --agent --add-dir -c` |
+
+### Another home
+
+Each agent keeps its settings, sign-in and conversations in its own folder: `~/.hermes`, `~/.claude` or `~/.gemini`. If
+yours is somewhere else, for example for a second account, add `--home`:
+
+```text
+!provider claude --home ~/.claude-work
+!start ~/apps/website --home ~/.claude-work
+```
+
+- The home stays active, also after a restart, until the next `!provider`. Without `--home` that goes back to the usual
+  one.
+- Every home has its own sessions. Switching leaves them running, and switching back returns to the bound one.
+- The folder must exist. An empty one is a new home, where the agent may need you to sign in on the computer first.
+- To make it the usual home, set it in `onipa --config`, then run `onipa --restart`:
+
+```yaml
+agents:
+  claude:
+    home: ~/.claude-work
+```
+
+### Good to know
 
 - `!detach` leaves a session running. `onipa --stop` ends the Claude and Antigravity sessions that onipa runs, and any
   task in progress; the conversations stay saved and can be resumed anywhere.
@@ -249,6 +291,7 @@ cargo build --release                       # target/release/onipa
 cargo test
 python3 tests/regression.py <onipa>         # routing, commands, streaming, switching, with fake models
 python3 tests/passthrough.py <onipa>        # effort, tool and thinking fields arrive unchanged
+python3 tests/homes.py <onipa>              # --home, with fake agents
 python3 tests/add_model.py <onipa>          # the questions of --add-local-model, and loading the result
 tests/service.sh <onipa> [login]            # crash recovery; "login" tests launchd or systemd
 ```

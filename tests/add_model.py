@@ -1,12 +1,12 @@
 """Adds a model by answering the questions in a terminal, then loads it. Usage: python3 add_model.py <path to onipa>"""
-import json,os,pty,subprocess,sys,tempfile,time,urllib.request
+import json,os,pty,signal,subprocess,sys,tempfile,time,urllib.request
 O=os.path.abspath(sys.argv[1]); HERE=os.path.dirname(os.path.abspath(__file__)); H=tempfile.mkdtemp(prefix="onipa-test-"); C=H+"/config.yml"; env={**os.environ,"ONIPA_HOME":H}; bad=0
 def ok(l,c,x=""):
     global bad; bad+=not c; print("ok " if c else "BAD",l,"" if c else x)
 def talk(steps):
     """Wait for each prompt and answer it. None means Ctrl+C."""
     pid,fd=pty.fork()
-    if pid==0: os.execve(O,[O,"--add-local-model"],env)
+    if pid==0: signal.signal(signal.SIGINT,signal.SIG_DFL); os.execve(O,[O,"--add-local-model"],env)
     out=b""; at=0
     def more():
         nonlocal out

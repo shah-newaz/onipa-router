@@ -54,6 +54,10 @@ impl Follow {
 #[derive(Default, Deserialize, Serialize)]
 struct State {
     provider: String,
+    /// The home chosen with --home, if it is not the one from config.yml.
+    #[serde(default)]
+    home: Option<String>,
+    /// By slot.
     #[serde(default)]
     bound: BTreeMap<String, Bound>,
 }
@@ -79,8 +83,17 @@ struct Memory {
     listed: Vec<Item>,
 }
 
+impl State {
+    /// Every home of an agent has its own sessions.
+    fn slot(&self) -> String {
+        self.home.as_ref().map_or(self.provider.clone(), |home| format!("{} --home {home}", self.provider))
+    }
+}
+
 pub struct Agents {
-    providers: Vec<(&'static str, Box<dyn Provider>)>,
+    config: Config,
+    /// By slot, made when first used.
+    providers: Mutex<HashMap<String, Arc<dyn Provider>>>,
     state: Mutex<State>,
     open: Mutex<HashMap<(String, String), Arc<dyn Session>>>,
     /// Commands run one after the other.
@@ -138,27 +151,18 @@ fn progress(core: &Core) -> String {
 
 impl Agents {
     pub fn new(config: &Config) -> Self {
-        let mut providers: Vec<(&'static str, Box<dyn Provider>)> = Vec::new();
-        for (name, settings) in &config.agents {
-            match name.as_str() {
-                "hermes" => providers.push(("hermes", Box::new(hermes::Hermes::new(settings, config)))),
-                "claude" => providers.push(("claude", Box::new(claude::Claude::new(settings, config)))),
-                "agy" => providers.push(("agy", Box::new(agy::Antigravity::new(settings, config)))),
-                _ => {}
-            }
-        }
         let saved = std::fs::read_to_string(paths::state().join("provider.json")).ok();
         let mut state: State = saved.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        if !providers.iter().any(|(name, _)| *name == state.provider) {
-            state.provider = LOCAL.into();
+        if !config.agents.contains_key(&state.provider) {
+            (state.provider, state.home) = (LOCAL.into(), None);
         }
-        Self { providers, state: Mutex::new(state), open: Mutex::default(), memory: Default::default() }
+        Self { config: config.clone(), providers: Mutex::default(), state: Mutex::new(state), open: Mutex::default(), memory: Default::default() }
     }
 
     // ---- state -----------------------------------------------------------
 
-    pub fn names(&self) -> Vec<&'static str> {
-        self.providers.iter().map(|(name, _)| *name).collect()
+    pub fn names(&self) -> Vec<&str> {
+        self.config.agents.keys().map(String::as_str).collect()
     }
 
     pub fn knows(&self, name: &str) -> bool {
@@ -169,10 +173,46 @@ impl Agents {
         lock(&self.state).provider.clone()
     }
 
-    fn provider(&self) -> Result<&dyn Provider> {
-        let active = self.active();
-        let found = self.providers.iter().find(|(name, _)| *name == active);
-        found.map(|(_, provider)| provider.as_ref()).ok_or_else(|| "No agent is active.".into())
+    fn slot(&self) -> String {
+        lock(&self.state).slot()
+    }
+
+    /// The active provider, with the chosen home if there is one: "claude (~/.claude-work)".
+    fn active_name(&self) -> String {
+        let state = lock(&self.state);
+        state.home.as_ref().map_or(state.provider.clone(), |folder| format!("{} ({})", state.provider, home(Some(folder))))
+    }
+
+    fn provider(&self) -> Result<Arc<dyn Provider>> {
+        let (name, home) = {
+            let state = lock(&self.state);
+            (state.provider.clone(), state.home.clone())
+        };
+        self.provider_at(&name, home)
+    }
+
+    fn provider_at(&self, name: &str, home: Option<String>) -> Result<Arc<dyn Provider>> {
+        let mut settings = self.config.agents.get(name).ok_or("No agent is active.")?.clone();
+        let slot = State { provider: name.into(), home: home.clone(), ..State::default() }.slot();
+        settings.home = home.or(settings.home);
+        Ok(lock(&self.providers).entry(slot).or_insert_with(|| match name {
+            "hermes" => Arc::new(hermes::Hermes::new(&settings, &self.config)),
+            "claude" => Arc::new(claude::Claude::new(&settings, &self.config)),
+            _ => Arc::new(agy::Antigravity::new(&settings, &self.config)),
+        }).clone())
+    }
+
+    /// Check what the user gave for --home. None: it is the usual home of that agent.
+    fn chosen_home(&self, name: &str, folder: &str) -> Result<Option<String>> {
+        let path = home_folder(folder);
+        if !path.is_absolute() {
+            return Err("Write the whole path of the home, starting with `~/` or `/`.".into());
+        }
+        if !path.is_dir() {
+            return Err(format!("The home {} does not exist. For a new one, create that folder first.", shorten(folder, 100)));
+        }
+        let usual = self.provider_at(name, None)?.home() == path;
+        Ok((!usual).then(|| path.to_string_lossy().into_owned()))
     }
 
     fn change_state(&self, change: impl FnOnce(&mut State)) -> Result<()> {
@@ -186,11 +226,11 @@ impl Agents {
 
     fn saved(&self) -> Option<Bound> {
         let state = lock(&self.state);
-        state.bound.get(&state.provider).cloned()
+        state.bound.get(&state.slot()).cloned()
     }
 
     fn opened(&self, id: &str) -> Option<Arc<dyn Session>> {
-        lock(&self.open).get(&(self.active(), id.to_string())).filter(|s| s.core().alive()).cloned()
+        lock(&self.open).get(&(self.slot(), id.to_string())).filter(|s| s.core().alive()).cloned()
     }
 
     /// The bound session, if it is running.
@@ -215,17 +255,17 @@ impl Agents {
     }
 
     fn attach(&self, session: Arc<dyn Session>, flags: &[String]) -> Result<()> {
-        let (active, core) = (self.active(), session.core());
+        let (slot, core) = (self.slot(), session.core());
         let bound = Bound { id: core.id.clone(), folder: core.folder.clone(), flags: kept_flags(flags) };
-        lock(&self.open).insert((active.clone(), core.id.clone()), session.clone());
-        self.change_state(|s| drop(s.bound.insert(active, bound)))
+        lock(&self.open).insert((slot.clone(), core.id.clone()), session.clone());
+        self.change_state(|s| drop(s.bound.insert(slot, bound)))
     }
 
     pub fn footer(&self) -> String {
         let active = self.active();
-        let mut text = format!("\n\n---\nProvider: {active}");
+        let mut text = format!("\n\n---\nProvider: {}", self.active_name());
         if let Some(saved) = self.saved() {
-            let session = lock(&self.open).get(&(active, saved.id.clone())).cloned();
+            let session = lock(&self.open).get(&(self.slot(), saved.id.clone())).cloned();
             let name = session.and_then(|s| s.core().title()).unwrap_or_else(|| short_id(&saved.id));
             text += &format!(" · session: {} · folder: {}", shorten(&name, 50), home(Some(&saved.folder)));
         } else if active != LOCAL {
@@ -279,11 +319,13 @@ impl Agents {
         text.map(Reply::Text)
     }
 
-    fn switch_provider(&self, memory: &mut Memory, name: Option<&str>) -> Result<String> {
-        let Some(name) = name else {
-            let active = self.active();
+    fn switch_provider(&self, memory: &mut Memory, argument: Option<&str>) -> Result<String> {
+        let mut words = split_words(argument.unwrap_or(""))?;
+        let folder = take_home(&mut words)?;
+        let Some(name) = words.first() else {
+            let (active, shown) = (self.active(), self.active_name());
             let lines: Vec<String> = [LOCAL].into_iter().chain(self.names())
-                .map(|p| format!("- `{p}`{}", if p == active { " (active)" } else { "" })).collect();
+                .map(|p| if p == active { format!("- `{p}`{} (active)", &shown[p.len()..]) } else { format!("- `{p}`") }).collect();
             return Ok(format!("Providers:\n{}", lines.join("\n")));
         };
         let name = match name.to_lowercase().as_str() {
@@ -295,21 +337,27 @@ impl Agents {
             let known = [LOCAL].into_iter().chain(self.names()).collect::<Vec<_>>().join(", ");
             return Err(format!("Unknown provider `{}`. Available: {known}", shorten(&name, 30)));
         }
+        let chosen = match folder {
+            Some(_) if name == LOCAL => return Err("`--home` is only for agents.".into()),
+            Some(folder) => self.chosen_home(&name, &folder)?,
+            None => None,
+        };
         *memory = Memory::default();
-        self.change_state(|s| s.provider = name.clone())?;
+        self.change_state(|s| (s.provider, s.home) = (name.clone(), chosen))?;
+        let shown = self.active_name();
         Ok(if name == LOCAL {
             "Provider switched to local. Messages go to the local model again.".into()
         } else if self.saved().is_some() {
-            format!("Provider switched to {name}. Messages go to its bound session.")
+            format!("Provider switched to {shown}. Messages go to its bound session.")
         } else {
-            format!("Provider switched to {name}. Send `!start <folder>` or `!sessions`.")
+            format!("Provider switched to {shown}. Send `!start <folder>` or `!sessions`.")
         })
     }
 
     /// The provider's sessions, with what onipa knows about its own; running ones first.
     async fn sessions(&self) -> Result<Vec<Item>> {
         let mut found = self.provider()?.sessions().await?;
-        let active = self.active();
+        let active = self.slot();
         let mine: Vec<Arc<dyn Session>> = {
             let mut open = lock(&self.open);
             open.retain(|_, session| session.core().alive());
@@ -435,8 +483,23 @@ impl Agents {
     }
 
     async fn start(&self, memory: &mut Memory, argument: &str) -> Result<String> {
-        self.must_be_free("start a new one")?;
         let mut words = split_words(argument)?;
+        let Some(folder) = take_home(&mut words)? else { return self.start_here(memory, words).await };
+        let chosen = self.chosen_home(&self.active(), &folder)?;
+        let before = lock(&self.state).home.clone();
+        if chosen != before {
+            *memory = Memory::default();
+            self.change_state(|s| s.home = chosen)?;
+        }
+        let started = self.start_here(memory, words).await;
+        if started.is_err() {
+            self.change_state(|s| s.home = before)?;
+        }
+        started
+    }
+
+    async fn start_here(&self, memory: &mut Memory, mut words: Vec<String>) -> Result<String> {
+        self.must_be_free("start a new one")?;
         if words.first().is_none_or(|w| w.starts_with('-')) {
             return Err("Which folder? For example: `!start ~/apps/myapp`".into());
         }
@@ -471,8 +534,7 @@ impl Agents {
         if self.saved().is_none() {
             return Err("No session is bound.".into());
         }
-        let active = self.active();
-        self.change_state(|s| drop(s.bound.remove(&active)))?;
+        self.change_state(|s| drop(s.bound.remove(&s.slot())))?;
         Ok("Detached. The session keeps running; `!sessions` shows it.".into())
     }
 
@@ -573,7 +635,7 @@ impl Agents {
     }
 
     async fn stop_all(&self, others: &[Item]) -> Result<String> {
-        let active = self.active();
+        let active = self.slot();
         let mine: Vec<Arc<dyn Session>> =
             lock(&self.open).extract_if(|(provider, _), _| *provider == active).map(|(_, session)| session).collect();
         for session in mine {
@@ -595,9 +657,8 @@ impl Agents {
         if tokio::time::timeout(Duration::from_secs(20), closing).await.is_err() {
             errorlog::write("agent_close_failed", &[]);
         }
-        for (_, provider) in &self.providers {
-            provider.close().await;
-        }
+        let providers: Vec<Arc<dyn Provider>> = lock(&self.providers).drain().map(|(_, provider)| provider).collect();
+        futures_util::future::join_all(providers.iter().map(|p| p.close())).await;
     }
 }
 

@@ -116,21 +116,18 @@ models:
 
 # Coding agents for !provider. Remove one to turn it off.
 #   command   program to run, if it is not on the path
+#   home      its own folder with settings, sign-in and conversations, if not the default one:
+#             ~/.hermes, ~/.claude or ~/.gemini. In a chat: !provider claude --home <folder>
 #   env       environment variables; null removes one
-#   data      where it saves conversations, if not in the usual folder
 agents:
   hermes:
     command: hermes
 
   claude:
     command: claude
-    data: ~/.claude
-    # For a second account with its own settings folder:
-    # data: ~/.claude-personal
+    # home: ~/.claude-personal   # for example a second account
     # env:
-    #   CLAUDE_CONFIG_DIR: ~/.claude-personal
     #   ANTHROPIC_API_KEY: null
 
   agy:   # Antigravity
     command: agy
-    data: ~/.gemini/antigravity-cli

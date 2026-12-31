@@ -57,6 +57,7 @@ jobs:
           [[ $("$program" --version) == "onipa ${TAG#v}" ]]
           python3 tests/passthrough.py "$program"
           python3 tests/regression.py "$program"
+          python3 tests/homes.py "$program"
           python3 tests/add_model.py "$program"
 
       - name: Attach it to the release

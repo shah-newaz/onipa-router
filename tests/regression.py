@@ -24,7 +24,7 @@ gw=launch(); time.sleep(1)
 C="/v1/chat/completions"; M=lambda t,**k:{"model":"onipa","messages":[{"role":"user","content":t}],**k}
 s,b,_=req(C,M("hi")); ok("nothing running -> 503",s==503 and b"No model is running" in b,b)
 x=say("!models"); ok("!models",x.count("\n- ")==5 and "running" not in x,x)
-x=say("!commands"); ok("!commands",x.count("\n- ")==10 and "!status" in x and "!shutdown" in x,x); print(x)
+x=say("!commands"); ok("!commands",x.count("\n- ")==11 and "!status" in x and "!shutdown" in x,x); print(x)
 x=say("!model"); ok("status none",x=="Active model: none\nStatus: stopped",x)
 x=say("!model zzz"); ok("unknown",x=="Unknown model zzz. Available models: m-a, m-b, m-slow, m-bad, m-img",x)
 x=say("!shutdown"); ok("shutdown when idle","No inference server" in x,x)

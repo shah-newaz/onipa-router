@@ -358,6 +358,7 @@ pub async fn prompt(session: &dyn Session, text: &str, images: &[Image]) -> Resu
 #[async_trait]
 pub trait Provider: Send + Sync {
     fn label(&self) -> &'static str;
+    fn home(&self) -> &Path;
     async fn sessions(&self) -> Result<Vec<Item>>;
 
     /// The most recent session of a folder.
@@ -462,16 +463,54 @@ pub struct Launcher {
     command: String,
     settings: Agent,
     path: String,
+    home_setting: HomeSetting,
+    pub home: PathBuf,
+}
+
+/// How an agent is told to use another home than its default one.
+#[derive(Clone, Copy)]
+pub enum HomeSetting {
+    Variable(&'static str),
+    Flag(&'static str),
+}
+
+/// A home as a clean path. Antigravity's is the folder around `antigravity-cli`.
+pub fn home_folder(text: &str) -> PathBuf {
+    let path: PathBuf = config::expand_path(text).components().collect();
+    if path.ends_with("antigravity-cli") { path.parent().map(Path::to_path_buf).unwrap_or(path) } else { path }
+}
+
+/// Remove `--home <folder>` from the words of a command.
+pub fn take_home(words: &mut Vec<String>) -> Result<Option<String>> {
+    let Some(at) = words.iter().position(|w| w == "--home" || w.starts_with("--home=")) else { return Ok(None) };
+    let flag = words.remove(at);
+    let folder = match flag.split_once('=') {
+        Some((_, folder)) => folder.to_string(),
+        None if at < words.len() => words.remove(at),
+        None => String::new(),
+    };
+    if folder.is_empty() || folder.starts_with('-') {
+        return Err("`--home` needs a folder, for example `--home ~/.claude-work`.".into());
+    }
+    Ok(Some(folder))
 }
 
 impl Launcher {
-    pub fn new(label: &'static str, name: &str, settings: &Agent, config: &Config) -> Self {
+    pub fn new(label: &'static str, name: &str, default: &str, home_setting: HomeSetting, settings: &Agent, config: &Config) -> Self {
         let command = settings.command.clone().unwrap_or_else(|| name.into());
-        Self { label, command, settings: settings.clone(), path: config.search_path() }
+        let variable = match home_setting {
+            HomeSetting::Variable(name) => settings.env.get(name).and_then(|v| v.as_ref()).map(config::EnvValue::text),
+            HomeSetting::Flag(_) => None,
+        };
+        let home = home_folder(settings.home.as_deref().or(variable.as_deref()).unwrap_or(default));
+        let mut settings = settings.clone();
+        // The default home is never named: Claude uses another sign-in when it is.
+        settings.home = (home != home_folder(default)).then(|| home.to_string_lossy().into_owned());
+        Self { label, command, settings, path: config.search_path(), home_setting, home }
     }
 
-    pub fn data(&self, default: &str) -> PathBuf {
-        config::expand_path(self.settings.data.as_deref().unwrap_or(default))
+    pub fn has_default_home(&self) -> bool {
+        self.settings.home.is_none()
     }
 
     fn command(&self, arguments: &[String], folder: Option<&Path>) -> Result<std::process::Command> {
@@ -485,6 +524,12 @@ impl Launcher {
         }
         if let Some(folder) = folder {
             command.current_dir(folder);
+        }
+        match (self.home_setting, &self.settings.home) {
+            (HomeSetting::Variable(name), Some(home)) => drop(command.env(name, home)),
+            (HomeSetting::Variable(name), None) => drop(command.env_remove(name)),
+            (HomeSetting::Flag(name), Some(home)) => drop(command.arg(format!("{name}={home}"))),
+            (HomeSetting::Flag(_), None) => {}
         }
         command.args(arguments);
         Ok(command)
@@ -689,6 +734,37 @@ mod tests {
         assert!(take_values(&words("--nope 1"), &allowed).unwrap_err().contains("--yolo"));
         assert_eq!(words("“~/my app” –c"), ["~/my app", "--c"]);
         assert!(split_words("\"x").is_err());
+    }
+
+    #[test]
+    fn homes_are_read() {
+        let mut found = words("claude —home “/a b/c/” -c");
+        assert_eq!(take_home(&mut found).unwrap().as_deref(), Some("/a b/c/"));
+        assert_eq!(found, ["claude", "-c"]);
+        assert_eq!(take_home(&mut words("x --home=/y")).unwrap().as_deref(), Some("/y"));
+        assert_eq!(take_home(&mut words("x --yolo")), Ok(None));
+        assert!(take_home(&mut words("x --home")).is_err() && take_home(&mut words("x --home --yolo")).is_err());
+        assert_eq!(home_folder("/a b/c/"), Path::new("/a b/c"));
+        assert_eq!(home_folder("~/.gemini/antigravity-cli"), home_folder("~/.gemini"));
+    }
+
+    #[test]
+    fn homes_reach_the_program() {
+        let config = Config::parse("agents: {claude: {command: /bin/echo, data: ~/.other, env: {CLAUDE_CONFIG_DIR: /old}}}").unwrap();
+        let variable = HomeSetting::Variable("CLAUDE_CONFIG_DIR");
+        let named = |home: Option<&str>, how| {
+            let mut settings = config.agents["claude"].clone();
+            settings.home = home.map(Into::into).or(settings.home);
+            Launcher::new("Claude Code", "claude", "~/.claude", how, &settings, &config).command(&["x".into()], None).unwrap()
+        };
+        let value = |command: &std::process::Command| {
+            command.get_envs().find(|(k, _)| *k == "CLAUDE_CONFIG_DIR").and_then(|(_, v)| v.map(PathBuf::from))
+        };
+        assert_eq!(value(&named(None, variable)), Some(home_folder("~/.other")));
+        assert_eq!(value(&named(Some("/new"), variable)), Some("/new".into()));
+        assert_eq!(value(&named(Some("~/.claude/"), variable)), None);
+        let flag = named(Some("/new"), HomeSetting::Flag("--gemini_dir"));
+        assert!(flag.get_args().eq(["--gemini_dir=/new", "x"]));
     }
 
     #[tokio::test]
