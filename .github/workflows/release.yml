@@ -1,0 +1,67 @@
+# Builds the programs for a published release and attaches them to it.
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-arm64, target: aarch64-apple-darwin, runner: macos-latest, native: true }
+          - { name: macos-x86_64, target: x86_64-apple-darwin, runner: macos-latest, native: false }
+          - { name: linux-x86_64, target: x86_64-unknown-linux-musl, runner: ubuntu-latest, native: true }
+          - { name: linux-arm64, target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm, native: true }
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+      TARGET: ${{ matrix.target }}
+      ARCHIVE: onipa-${{ matrix.name }}.tar.gz
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add "$TARGET"
+
+      - name: Take the version from the tag
+        run: |
+          version=${TAG#v}
+          if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::The release tag must look like v1.2.3"
+            exit 1
+          fi
+          perl -pi -e "s/^version = .*/version = \"$version\"/ if 1 .. /^\\[dependencies\\]/" Cargo.toml
+
+      - name: Test
+        if: matrix.native
+        run: cargo test --release --target "$TARGET"
+
+      - name: Build
+        run: cargo build --release --target "$TARGET"
+
+      - name: Try the program
+        if: matrix.native
+        run: |
+          program=target/$TARGET/release/onipa
+          [[ $("$program" --version) == "onipa ${TAG#v}" ]]
+          python3 tests/passthrough.py "$program"
+          python3 tests/regression.py "$program"
+
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tar -czf "$ARCHIVE" -C "target/$TARGET/release" onipa
+          shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256"
+          gh release upload "$TAG" "$ARCHIVE" "$ARCHIVE.sha256" --clobber

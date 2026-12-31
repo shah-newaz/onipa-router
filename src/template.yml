@@ -1,0 +1,69 @@
+# Onipa configuration. Changes to models are used by the next !command.
+# After other changes run: onipa --restart
+
+name: onipa            # the model name that apps use
+host: 0.0.0.0          # 0.0.0.0: reachable from your network; 127.0.0.1: this computer only
+port: 9901
+require_api_key: true  # onipa --key shows the key
+
+# Folders to search for programs, in front of the normal PATH.
+path:
+  - ~/.local/bin
+  - /opt/homebrew/bin
+  - /usr/local/bin
+
+cooldown_seconds: 5          # pause between stopping one model and starting the next
+start_timeout_seconds: 600   # how long a model may take to load
+stop_grace_seconds: 20       # how long a server may take to exit before it is killed
+
+# One entry per model. Only one runs at a time; switch with !model <name>.
+#
+#   name       name for !model; must be the model ID that the server reports in /v1/models
+#   command    how to start the server. ~ and $VARIABLES work. No shell is involved, so for
+#              pipes and the like write: sh -c "..."
+#   port       where the server listens. Models may share a port
+#   host       optional, default 127.0.0.1. For a server on another computer, give its address
+#              and leave out the command; onipa then only forwards to it
+#   ready      path that answers 200 once the model is loaded (default /health)
+#   engine     optional: splash or llama.cpp. Leaves out chat items that this server refuses
+#   text_only  optional: true replaces earlier pictures in a chat with [image]
+#   env        optional environment variables; null removes one
+#   folder     optional folder to run in (default: your home folder)
+#   cancel     optional path to POST to for !stop, if closing the connection is not enough
+#   keep_host  optional: true passes on the address the app used, for servers that build links
+#   helpers    optional programs the model needs, started before it and stopped with it
+models:
+  #- name: my-model
+  #  command: >-
+  #    llama-server -m ~/models/my-model.gguf --alias my-model
+  #    --host 127.0.0.1 --port 9982 -c 65536 --jinja
+  #  port: 9982
+  #  engine: llama.cpp
+  #  text_only: true
+
+  #- name: my-image-model
+  #  command: python3 ~/models/image-gateway/gateway.py
+  #  port: 9983
+  #  helpers:
+  #    - name: engine
+  #      command: ~/stable-diffusion.cpp/sd-server --listen-port 9984
+  #      port: 9984
+  #      ready: /v1/models
+
+  #- name: model-on-another-computer
+  #  host: 192.168.0.50
+  #  port: 8080
+
+# Coding agents for !provider. Remove one to turn it off.
+#   command   program to run, if it is not on the path
+#   env       environment variables; null removes one
+#   data      where it saves conversations, if not in the usual folder
+agents:
+  hermes:
+    command: hermes
+  claude:
+    command: claude
+    data: ~/.claude
+  agy:
+    command: agy
+    data: ~/.gemini/antigravity-cli
