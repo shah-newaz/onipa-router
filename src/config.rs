@@ -248,7 +248,7 @@ mod tests {
     #[test]
     fn template_is_valid() {
         let config = Config::parse(TEMPLATE).unwrap();
-        assert!(config.models.len() == 4 && config.agents.len() == 3 && config.require_api_key);
+        assert!(config.models.is_empty() && config.agents.is_empty() && config.require_api_key);
     }
 
     #[test]

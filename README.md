@@ -85,16 +85,18 @@ If Onipa crashes, it restarts itself and takes over the model that is still runn
 
 ## Install
 
-For macOS and Linux, on ARM or Intel/AMD. Onipa does not include models or model servers; it starts the ones you have.
+Onipa does not include models or model servers; it starts the ones you have.
 
-**1. Download** the program from the [latest release](https://github.com/shah-newaz/onipa-router/releases/latest):
+### macOS
+
+> **Best for:** Apple silicon or Intel Macs running local inference (`llama-server`, Splash, `sd-server`, etc.).
+
+**1. Download** from the [latest release](https://github.com/shah-newaz/onipa-router/releases/latest):
 
 | System | Archive |
 |---|---|
 | Mac with Apple silicon | `onipa-macos-arm64.tar.gz` |
 | Mac with Intel | `onipa-macos-x86_64.tar.gz` |
-| Linux, Intel/AMD | `onipa-linux-x86_64.tar.gz` |
-| Linux, ARM | `onipa-linux-arm64.tar.gz` |
 
 ```sh
 curl -fL https://github.com/shah-newaz/onipa-router/releases/latest/download/onipa-macos-arm64.tar.gz | tar xz
@@ -107,22 +109,53 @@ curl -fL https://github.com/shah-newaz/onipa-router/releases/latest/download/oni
 ./onipa --install --user     # or to ~/.local/bin, without a password
 ```
 
-It tells you what to do if that folder is not on your `PATH`.
+> **Gatekeeper note:** If macOS blocks a browser-downloaded copy, allow it with `xattr -d com.apple.quarantine onipa`. Downloading with `curl` avoids this.
 
-**3. Set up and start:**
+### Linux
+
+> **Best for:** Linux desktops, GPU servers, or headless hosts (Intel/AMD and ARM64).
+
+**1. Download** from the [latest release](https://github.com/shah-newaz/onipa-router/releases/latest):
+
+| System | Archive |
+|---|---|
+| Linux, Intel/AMD | `onipa-linux-x86_64.tar.gz` |
+| Linux, ARM64 | `onipa-linux-arm64.tar.gz` |
 
 ```sh
-onipa --add-local-model      # add a model by answering a few questions
-onipa --start                # start it and show its addresses
-onipa --key                  # the API key for your apps
-onipa --install-service      # optional: start it whenever you log in
+curl -fL https://github.com/shah-newaz/onipa-router/releases/latest/download/onipa-linux-x86_64.tar.gz | tar xz
 ```
 
-**4. Connect your apps.** Use the address from `onipa --start` (such as `http://<your computer>:9901/v1`), the API key,
-and the model `onipa`. Then send `!commands`.
+**2. Install** it:
 
-<details>
-<summary>Build it from source instead</summary>
+```sh
+./onipa --install            # to /usr/local/bin, asks for your password
+./onipa --install --user     # or to ~/.local/bin, without a password
+```
+
+### Windows
+
+> [!NOTE]
+> **Windows support status:** Native installer tooling is included (`scripts/install.ps1` and `scripts/onipa.nsi` for NSIS). Full native `onipa.exe` compilation still requires porting the Unix-only process/service/permission helpers in `src/process.rs`, `src/service.rs`, and `src/access.rs` behind `#[cfg(windows)]`.
+
+**Option 1 — PowerShell installer script** (once you have `onipa.exe`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+# Or specify a custom path:
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -ExePath path\to\onipa.exe
+```
+
+This copies `onipa.exe` into `%LOCALAPPDATA%\Onipa\bin` and adds it to your user `PATH`.
+
+**Option 2 — Build the NSIS setup executable** (with `makensis` installed):
+
+```sh
+makensis scripts/onipa.nsi
+# Produces onipa-setup-1.0.0.exe
+```
+
+### Build from source
 
 You need a current [Rust](https://rustup.rs) (1.89 or newer).
 
@@ -132,14 +165,18 @@ cd onipa-router
 cargo build --release
 ./target/release/onipa --install
 ```
-</details>
 
-<details>
-<summary>macOS says the program cannot be opened</summary>
+### First-time setup (all OSes)
 
-The program is not signed by Apple, so a copy downloaded with a browser is blocked. Allow it with
-`xattr -d com.apple.quarantine onipa`. Downloading with `curl` avoids this.
-</details>
+```sh
+onipa --add-local-model      # add a model by answering a few questions
+onipa --start                # start it and show its addresses
+onipa --key                  # show the API key for your apps
+onipa --install-service      # optional: start it whenever you log in (macOS launchd / Linux systemd)
+```
+
+Then connect your apps using the address from `onipa --start` (such as `http://<your computer>:9901/v1`), the API
+key, and the model name `onipa`. Send `!commands` to verify.
 
 ## Add a model
 
@@ -160,10 +197,9 @@ Can the model see images? [y/N]:
 Does it need another program running first? [y/N]:
 ```
 
-> [!IMPORTANT]
-> **The models in a new config file are placeholders.** They are real setups for Splash, llama.cpp and
-> stable-diffusion.cpp that show what is possible, but the model files they name are not on your computer, so
-> `!model` cannot start them. Replace them with your own or delete them.
+> [!NOTE]
+> **New installs start with an empty config** (`models: []`, `agents: {}`). Use `onipa --add-local-model` or edit
+> `~/.config/onipa/config.yml` to add your models and agents.
 
 You can also edit the file yourself. `onipa --config` opens `~/.config/onipa/config.yml`
 ([the default file](src/template.yml)). Each model needs a name, a port and the command that starts it:
@@ -201,6 +237,7 @@ A command must be the whole message.
 | `!shutdown` | Stop the model servers, or all sessions of the active agent |
 | `!provider`, `!provider <name>` | Show or switch between `local`, `hermes`, `claude` and `agy` |
 | `!provider <name> --home <folder>` | Switch to an agent with [another home](#another-home) |
+| `!tunnel <name>` | Activate a saved tunnel config by name (saved configs only; `!tunnel` lists them) |
 
 With an agent active:
 
@@ -261,8 +298,12 @@ agents:
 | `onipa --start`, `--stop`, `--restart` | Run it in the background |
 | `onipa --status` | Show whether it runs, its addresses, the active tunnel and model, and mistakes in the config |
 | `onipa --foreground` | Show live output; Ctrl+C returns it to the background |
-| `onipa --dangerously-expose-tunnel` | Expose the gateway with a free tunnel service (default: `localhost.run`) |
-| `onipa --tunnel-provider <name>` | Choose `localhost.run`, `pinggy.io`, `cloudflare`, or `sslip.io` when exposing a tunnel |
+| `onipa --dangerously-expose-tunnel` | Expose the gateway (uses saved default if set, otherwise `localhost.run`) |
+| `onipa --dangerously-expose-tunnel --tunnel-provider <name>` | Choose `localhost.run`, `pinggy.io`, `cloudflare`, `sslip.io`, or `custom` |
+| `onipa --dangerously-expose-tunnel --custom [--config <path>]` | Configure a custom tunnel interactively or from a YAML/JSON file |
+| `onipa --dangerously-expose-tunnel --save [--set-default]` | Save the tunnel config as a named profile (optionally set as default) |
+| `onipa --dangerously-expose-tunnel --list` | List all saved tunnel configs |
+| `onipa --dangerously-expose-tunnel --tunnel <name> [--set-default]` | Reuse a previously saved tunnel config |
 | `onipa --stop-tunnel` | Close an active tunnel while leaving Onipa running |
 | `onipa --add-local-model` | Add a model by answering a few questions |
 | `onipa --config` | Open the config file |
@@ -275,35 +316,123 @@ They also work without the dashes, such as `onipa start`.
 
 ## Expose a tunnel (optional)
 
-Off by default. When you want to reach Onipa from outside your network without buying a domain, pass
-`--dangerously-expose-tunnel` when starting Onipa or while it is already running:
+Off by default. When you want to reach Onipa from outside your network, pass `--dangerously-expose-tunnel` when
+starting Onipa or while it is already running:
 
 ```sh
-onipa --dangerously-expose-tunnel                                   # default: localhost.run
+onipa --dangerously-expose-tunnel                                   # saved default, or localhost.run
 onipa --start --dangerously-expose-tunnel                           # start Onipa and expose it
 onipa --dangerously-expose-tunnel --tunnel-provider pinggy.io       # SSH tunnel via pinggy.io
 onipa --dangerously-expose-tunnel --tunnel-provider cloudflare      # Cloudflare quick tunnel
 onipa --dangerously-expose-tunnel --tunnel-provider sslip.io        # wildcard DNS (public IP / VPS)
+onipa --dangerously-expose-tunnel --custom                          # interactive custom tunnel setup
+onipa --dangerously-expose-tunnel --custom --config ~/my-tunnel.yml # load custom tunnel from YAML/JSON
 ```
 
-This follows the no-domain approaches documented by [hemo](https://hemo.kartik-labhshetwar.workers.dev/docs/no-domain)
-([source](https://github.com/KartikLabhshetwar/hemo)):
+### Supported providers
 
 | Provider | How it works | Notes |
 |---|---|---|
-| `localhost.run` (default) | Runs `ssh -R 80:127.0.0.1:<port> nokey@localhost.run` | HTTPS `lhr.life` URL using `ssh` (same technique as hemo's `share.sh`). Works behind NAT with no extra install. Free tier is slower and the URL can change. |
+| `localhost.run` (default) | Runs `ssh -R 80:127.0.0.1:<port> nokey@localhost.run` | HTTPS `lhr.life` URL using `ssh`. Works behind NAT with no extra install. Supports optional permanent domain if you enter one. |
 | `pinggy.io` | Runs `ssh -p 443 -R0:127.0.0.1:<port> a.pinggy.io` | HTTPS `pinggy.link` URL over SSH port 443. Works behind NAT with no extra install. Free tier URLs are temporary. |
 | `cloudflare` | Runs `cloudflared tunnel --url http://127.0.0.1:<port>` | HTTPS `trycloudflare.com` URL; requires `cloudflared` installed. URL changes on restart. |
-| `sslip.io` | Maps `<name>.<ip-with-dashes>.sslip.io` to your IP | Wildcard DNS only (needs a public IP or forwarded ports, not a NAT relay). Uses `caddy` for automatic HTTPS if installed (ports 80 and 443); otherwise falls back to HTTP on your gateway port. |
+| `sslip.io` | Maps `<name>.<ip-with-dashes>.sslip.io` to your IP | Wildcard DNS (needs a public IP or forwarded ports). Uses `caddy` for automatic HTTPS if installed; otherwise HTTP. |
+| `custom` | SSH reverse tunnel to your own server, or any custom `command:` | Ideal for permanent self-hosted endpoints (e.g. Nginx + Let's Encrypt on your own VPS). |
 
-- On activation and whenever you run `onipa --status`, Onipa prints the active tunnel status, provider and URL.
+### IP allowlist (required on every new tunnel)
+
+When configuring a new tunnel, Onipa prompts for the client IP(s) allowed to reach your gateway through the tunnel:
+
+- **Single or comma-separated IPv4:** `192.168.0.6, 192.168.0.4`
+- **Wildcards with `%`:** `192.168.0.%` or `192.168.%.%`
+- **World (DANGER):** `0.0.0.0` (allows everyone; keep your API key strong!)
+
+Requests are checked against `CF-Connecting-IP`, `X-Real-IP`, `X-Forwarded-For`, or the peer IP. Non-matching IPs get
+`403 Forbidden`. Local loopback requests without forwarded headers are always allowed.
+
+### Permanent endpoint
+
+Every new tunnel setup asks for an optional permanent endpoint URL (leave blank if you do not have a permanent DNS):
+- Leaving it blank preserves dynamic URLs for providers like `localhost.run` and `pinggy.io`.
+- Providing a domain (e.g. `https://onipa-tunnel-1.intelle-hub.com`) saves it in the profile and requests it on start.
+
+### Saved tunnel profiles (`--save`, `--list`, `--tunnel`, `--set-default`)
+
+Saved profiles live in `~/.config/onipa/tunnels/<name>.yml`. Flags combine intuitively:
+
+```sh
+onipa --dangerously-expose-tunnel --custom --save --set-default
+onipa --dangerously-expose-tunnel --save
+onipa --dangerously-expose-tunnel --list
+onipa --dangerously-expose-tunnel --tunnel my-saved-tunnel
+onipa --dangerously-expose-tunnel --tunnel my-saved-tunnel --set-default
+```
+
+From a chat app on your local network, activate any **saved** profile with:
+
+```text
+!tunnel my-saved-tunnel
+```
+
+(`!tunnel` only works with saved configs and cannot execute arbitrary commands or external files.)
+
+### Custom tunnel config format (YAML or JSON)
+
+```yaml
+name: my-tunnel
+provider: custom
+allowed_ips:
+  - "192.168.0.%"
+permanent_endpoint: https://onipa-tunnel-1.intelle-hub.com
+host: 172.236.153.161
+user: root
+ssh_port: 22
+remote_port: 9901
+remote_bind: 127.0.0.1
+identity_file: ~/.ssh/id_ed25519
+# Optional custom command override instead of SSH:
+# command: "ssh -N -R 9901:127.0.0.1:{local_port} root@example.com"
+```
+
+Run `onipa --help` to print this schema in the terminal.
+
+<details>
+<summary>Example self-hosted Nginx reverse proxy for a custom SSH tunnel</summary>
+
+```nginx
+server {
+    listen 80;
+    server_name onipa-tunnel-1.example.com;
+
+    client_max_body_size 100M;
+
+    location / {
+        proxy_pass http://127.0.0.1:9901;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
+```
+Then run `certbot --nginx -d onipa-tunnel-1.example.com` for HTTPS.
+</details>
+
+- On activation and whenever you run `onipa --status`, Onipa prints the active tunnel status, provider, profile, URL, and allowed IPs.
 - `onipa --stop-tunnel` closes only the tunnel. `onipa --stop` stops both Onipa and any active tunnel.
 - Tunnel output is written to `logs/tunnel.log` inside Onipa's state folder.
 
 > [!WARNING]
-> **Anyone with the tunnel URL can reach your gateway.** Keep `require_api_key: true` and keep your API key secret
-> (`onipa --key`). Without Caddy, `sslip.io` uses plain HTTP and is not encrypted. Traffic through `localhost.run`,
-> `pinggy.io`, or `cloudflare` passes through those third-party providers.
+> **Keep `require_api_key: true` and restrict `allowed_ips` whenever possible.** If you use `0.0.0.0`, anyone with the
+> tunnel URL can reach your gateway. Without Caddy, `sslip.io` uses plain HTTP and is not encrypted. Traffic through
+> `localhost.run`, `pinggy.io`, or `cloudflare` passes through those third-party providers.
 
 ## Security and privacy
 
