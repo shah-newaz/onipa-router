@@ -276,6 +276,11 @@ impl Gateway {
                 let names: Vec<String> = agents.names().iter().map(|n| format!("`!provider {n}`")).collect();
                 format!("!{command} does not work with the local provider. Switch with {}.", names.join(" or "))
             }
+            "stop-tunnel" => match tunnel::stop() {
+                Ok(true) => "Tunnel stopped and deactivated.".into(),
+                Ok(false) => "No active tunnel to stop.".into(),
+                Err(e) => format!("Could not stop tunnel: {e}"),
+            },
             "models" => backends.list_models(argument).await,
             "stop" => backends.stop_task().await,
             "shutdown" => backends.shutdown().await,
@@ -544,6 +549,7 @@ pub async fn serve(config: Config) -> Result<(), String> {
     println!("Models:  {}", config.names().join(", "));
     println!("Running: {}", gateway.backends.detect().await.map_or("none".into(), |m| m.name));
     println!("Provider: {}", gateway.agents.active());
+    tunnel::spawn_watchdog();
 
     #[cfg(unix)]
     let (mut terminate, mut interrupt) = {

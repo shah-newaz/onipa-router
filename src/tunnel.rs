@@ -818,7 +818,11 @@ fn start_localhost_run(config: &Config, profile: &SavedConfig) -> Result<State, 
             "-o",
             "StrictHostKeyChecking=accept-new",
             "-o",
-            "ServerAliveInterval=30",
+            "ServerAliveInterval=15",
+            "-o",
+            "ServerAliveCountMax=3",
+            "-o",
+            "TCPKeepAlive=yes",
             "-o",
             "ExitOnForwardFailure=yes",
             "-R",
@@ -891,7 +895,11 @@ fn start_pinggy(config: &Config, profile: &SavedConfig) -> Result<State, String>
             "-o",
             "StrictHostKeyChecking=accept-new",
             "-o",
-            "ServerAliveInterval=30",
+            "ServerAliveInterval=15",
+            "-o",
+            "ServerAliveCountMax=3",
+            "-o",
+            "TCPKeepAlive=yes",
             "-o",
             "ExitOnForwardFailure=yes",
             "-R",
@@ -984,9 +992,11 @@ fn start_custom(config: &Config, profile: &SavedConfig) -> Result<State, String>
             "-o",
             "StrictHostKeyChecking=accept-new",
             "-o",
-            "ServerAliveInterval=30",
+            "ServerAliveInterval=15",
             "-o",
             "ServerAliveCountMax=3",
+            "-o",
+            "TCPKeepAlive=yes",
             "-o",
             "ExitOnForwardFailure=yes",
             "-R",
@@ -1063,6 +1073,54 @@ fn prompt_custom_managed_fields() -> Result<SavedConfig, String> {
         identity_file: None,
         command: Some(command),
     })
+}
+
+/// Check if the currently recorded tunnel dropped unexpectedly and restart its saved profile.
+/// Returns `None` when no tunnel is recorded, it is still alive, or it has no saved profile.
+pub fn ensure_alive() -> Option<Result<State, String>> {
+    let state = load_state()?;
+    let pid = state.pid?;
+    if process_alive(pid) {
+        return None;
+    }
+    let profile = state.profile?;
+    append_log(&format!("[{}] tunnel '{profile}' (pid {pid}) exited unexpectedly; reconnecting...", now_stamp()));
+    Some(start_named(&profile))
+}
+
+/// Spawns a background watchdog that keeps an active saved tunnel alive across idle drops or
+/// network blips. Stops automatically if the tunnel is explicitly deactivated (`!stop-tunnel` or
+/// `onipa --stop-tunnel`), which removes `tunnel.json`.
+pub fn spawn_watchdog() {
+    tokio::spawn(async {
+        const BASE_SECS: u64 = 10;
+        const MAX_BACKOFF_SECS: u64 = 60;
+        let mut backoff = BASE_SECS;
+        loop {
+            tokio::time::sleep(Duration::from_secs(backoff)).await;
+            let outcome = tokio::task::spawn_blocking(ensure_alive).await.ok().flatten();
+            match outcome {
+                Some(Ok(state)) => {
+                    backoff = BASE_SECS;
+                    println!("[TUNNEL] reconnected {} -> {}", state.profile.as_deref().unwrap_or(&state.provider), state.url);
+                }
+                Some(Err(err)) => {
+                    append_log(&format!("[{}] tunnel reconnect failed: {err}", now_stamp()));
+                    println!("[TUNNEL] reconnect failed: {err}");
+                    backoff = (backoff * 2).min(MAX_BACKOFF_SECS);
+                }
+                None => {
+                    backoff = BASE_SECS;
+                }
+            }
+        }
+    });
+}
+
+fn append_log(message: &str) {
+    if let Ok((mut file, _)) = open_log() {
+        let _ = writeln!(file, "{message}");
+    }
 }
 
 /// Start a saved tunnel profile by name (used by `!tunnel <name>` and `--tunnel <name>`).

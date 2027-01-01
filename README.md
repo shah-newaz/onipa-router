@@ -5,16 +5,16 @@
 <h1 align="center">Onipa</h1>
 
 <p align="center">
-  <b>One address for all your local models and coding agents.</b><br>
-  Switch models, start agents and check your machine from any chat app, by sending a message.
+  <b>One address for your local LLMs and coding agent CLIs.</b><br>
+  Chat with and control your local models, Claude Code (<code>claude</code>), Hermes (<code>hermes</code>) and Antigravity (<code>agy</code>) clients across your devices — by sending a message from any chat app.
 </p>
 
 <table align="center">
   <tr>
     <td align="center" width="420">
-      <h3>📱 Looking for an Android client to chat with your local LLMs?</h3>
+      <h3>📱 Control your models, CLIs and devices from your phone</h3>
       <p>Try <a href="https://github.com/shah-newaz/onipa-android"><b>Onipa Android</b></a>, the companion app.<br>
-      Point it at your Onipa address and send <code>!commands</code> from your phone.</p>
+      Point it at your Onipa address to chat with local LLMs or your <code>claude</code>, <code>hermes</code> and <code>agy</code> CLIs, and send <code>!commands</code> from anywhere.</p>
       <p><a href="https://github.com/shah-newaz/onipa-android"><b>Get Onipa Android →</b></a></p>
     </td>
     <td>
@@ -37,8 +37,7 @@ Running models at home gets messy quickly:
   a runaway task or tell you why nothing answers.
 - **Coding agents live in a terminal.** You cannot easily follow or continue that work from the sofa.
 
-Onipa puts one address in front of all of it. Your apps are set up once, with the model name `onipa`. Everything else
-happens in the chat:
+Onipa is not only for talking to local LLMs — if you just want to control and chat with your `claude`, `hermes` or `agy` CLI clients from your phone, another laptop, or even another computer's agent (even with no local models configured), Onipa puts one standard API address in front of all of them. For example, Hermes running on one machine can connect to Onipa as a custom model and orchestrate the CLIs on another Onipa-enabled machine. Your apps are set up once, with the model name `onipa`. Everything else happens in the chat:
 
 ```text
 You    !models
@@ -223,29 +222,41 @@ models:
 
 ## Chat commands
 
-A command must be the whole message.
+Because Onipa speaks the standard OpenAI and Anthropic APIs, `!command` messages work from **any** client connected to Onipa as a custom model — not just the Android app. That includes desktop chat apps, IDEs, scripts, and **other agents acting as orchestrators** (for example, Hermes on one computer sending `!provider`, `!start`, and follow-up prompts to drive `claude`, `hermes`, or `agy` CLIs on another Onipa-enabled machine).
+
+Send any `!command` as the whole message to check on or control that machine, the router itself, its local models, and its `claude`, `hermes` or `agy` CLI agents.
+
+### Router, devices and local models (available everywhere)
 
 | Command | Effect |
 |---|---|
-| `!commands` | List the commands |
-| `!models`, `!models -s <text>` | List or search the models |
-| `!model`, `!model <name>` | Show the active model, or switch |
-| `!status` | Running tasks, CPU, GPU, memory and temperatures |
-| `!stop` | Stop the running task, keep the model or session |
-| `!shutdown` | Stop the model servers, or all sessions of the active agent |
-| `!provider`, `!provider <name>` | Show or switch between `local`, `hermes`, `claude` and `agy` |
-| `!provider <name> --home <folder>` | Switch to an agent with [another home](#another-home) |
-| `!tunnel <name>` | Activate a saved tunnel config by name (saved configs only; `!tunnel` lists them) |
+| `!commands` | Show the list of available commands for the active provider |
+| `!status` | Show what is running: the active task, and for `local` also CPU, GPU, memory and temperatures |
+| `!stop` | Stop the running task and keep the model or agent session alive |
+| `!shutdown` | Stop all inference servers, or all sessions of the active agent |
+| `!tunnel <name>` | Activate a saved tunnel config by name (`!tunnel` lists saved configs) |
+| `!stop-tunnel` | Stop/deactivate the active tunnel (and stop auto-reconnect) |
+| `!provider` (`!providers`) | Show the providers and which one is active |
+| `!provider <name>` | Switch between `local`, `hermes`, `claude` and `agy` |
+| `!provider <name> --home <folder>` | Switch to an agent with [another home](#another-home), such as `~/.claude-work` |
+| `!models` | List the available local models |
+| `!models -s <text>` | List only models with `<text>` in the name |
+| `!model` | Show the active model and its status |
+| `!model <name>` | Switch to another local model |
 
-With an agent active:
+### CLI agents and sessions (`!provider hermes`, `claude` or `agy`)
 
 | Command | Effect |
 |---|---|
-| `!start <folder> [flags]` | Start a session; `-c` continues the latest one in that folder |
-| `!sessions`, `!bind <number>` | List sessions and join one, also one that is open in a terminal |
-| `!approve`, `!deny` | Answer when the agent asks for permission |
+| `!start <folder> [flags]` | Start a session in a folder. The agent's own flags work (e.g. `--yolo`, `--dangerously-skip-permissions`, `--model`, or `-c` to continue the latest one). Add `--home <folder>` to use another home of that agent |
+| `!sessions` | List active and recent sessions |
+| `!bind` | Join the running session |
+| `!bind <number, id or title>` | Join a specific session, including one open in a terminal |
 | `!detach` | Leave the session; it keeps running |
-| `!usage` | Show usage and limits |
+| `!approve` | Allow what the agent is asking permission to do |
+| `!deny` | Refuse the agent's permission request |
+| `!confirm` | Go ahead with what Onipa asked you to confirm (such as taking over a terminal session) |
+| `!usage` | Show the agent's usage and limits |
 
 ## Agents
 

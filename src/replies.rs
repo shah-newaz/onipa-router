@@ -13,9 +13,10 @@ pub enum Place {
 }
 use Place::{Agents, Everywhere};
 
-pub const COMMANDS: [(&str, &str, Place); 21] = [
+pub const COMMANDS: [(&str, &str, Place); 22] = [
     ("!commands", "Show this list", Everywhere),
     ("!tunnel <name>", "Activate a saved tunnel config", Everywhere),
+    ("!stop-tunnel", "Stop/deactivate the active tunnel", Everywhere),
     ("!provider", "Show the providers and which one is active", Everywhere),
     ("!provider <name>", "Switch to local, hermes, claude or agy", Everywhere),
     ("!provider <name> --home <folder>", "The same, with another home of that agent, such as ~/.claude-work", Everywhere),
@@ -39,7 +40,7 @@ pub const COMMANDS: [(&str, &str, Place); 21] = [
 ];
 
 static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\A!(commands|providers?|models?|status|stop|start|sessions|bind|detach|approve|deny|confirm|usage|shutdown|tunnel)(?:[ \t]+(\S.*))?\z")
+    Regex::new(r"(?i)\A!(commands|providers?|models?|status|stop-tunnel|stop|start|sessions|bind|detach|approve|deny|confirm|usage|shutdown|tunnel)(?:[ \t]+(\S.*))?\z")
         .expect("valid pattern")
 });
 static SEARCH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A(?:-s|--search|[—–]s)\s+(.+)\z").expect("valid pattern"));
