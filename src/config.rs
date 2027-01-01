@@ -233,12 +233,37 @@ pub fn prepare(command: &str, folder: Option<&str>, env: &Env, search_path: &str
 }
 
 pub fn find_program(name: &str, search_path: &str) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    let runnable = |path: &PathBuf| path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
-    if name.contains('/') {
-        return Some(PathBuf::from(name)).filter(runnable);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let runnable = |path: &PathBuf| path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+        if name.contains('/') {
+            return Some(PathBuf::from(name)).filter(runnable);
+        }
+        search_path.split(':').filter(|f| !f.is_empty()).map(|f| PathBuf::from(f).join(name)).find(runnable)
     }
-    search_path.split(':').filter(|f| !f.is_empty()).map(|f| PathBuf::from(f).join(name)).find(runnable)
+    #[cfg(windows)]
+    {
+        let is_file = |path: &PathBuf| path.metadata().is_ok_and(|m| m.is_file());
+        let candidates = |base: PathBuf| -> Option<PathBuf> {
+            if is_file(&base) {
+                return Some(base);
+            }
+            if base.extension().is_none() {
+                for ext in ["exe", "cmd", "bat"] {
+                    let with_ext = base.with_extension(ext);
+                    if is_file(&with_ext) {
+                        return Some(with_ext);
+                    }
+                }
+            }
+            None
+        };
+        if name.contains('/') || name.contains('\\') {
+            return candidates(PathBuf::from(name));
+        }
+        std::env::split_paths(search_path).find_map(|dir| candidates(dir.join(name)))
+    }
 }
 
 #[cfg(test)]

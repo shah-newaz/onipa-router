@@ -566,7 +566,7 @@ pub fn stop() -> Result<bool, String> {
 }
 
 fn stop_pid(pid: i32) {
-    for (signal, seconds) in [(libc::SIGTERM, 5), (libc::SIGKILL, 2)] {
+    for (signal, seconds) in [(process::SIGTERM, 5), (process::SIGKILL, 2)] {
         if !process::signal_group(pid, signal) {
             process::signal_process(pid, signal);
         }

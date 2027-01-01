@@ -6,7 +6,9 @@ use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpStream, UdpSocket};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -47,6 +49,7 @@ pub fn is_running() -> bool {
 
 /// The gateway keeps the lock it inherited, but the models and agents it starts must not get it.
 pub fn keep_lock_private() {
+    #[cfg(unix)]
     if let Some(number) = std::env::var(LOCK_VARIABLE).ok().and_then(|v| v.parse::<i32>().ok()) {
         // SAFETY: only changes a flag of a file this process inherited.
         unsafe { libc::fcntl(number, libc::F_SETFD, libc::FD_CLOEXEC) };
@@ -61,7 +64,6 @@ fn note(text: &str) {
 
 /// Keep the gateway running until this process is asked to stop.
 pub async fn supervise() -> Result<(), String> {
-    use tokio::signal::unix::{SignalKind, signal};
     // Another one may still be stopping when the system starts this one.
     let deadline = Instant::now() + Duration::from_secs(40);
     let lock = loop {
@@ -72,30 +74,49 @@ pub async fn supervise() -> Result<(), String> {
         }
     };
     let log = OpenOptions::new().create(true).append(true).open(log_file()).map_err(|e| e.to_string())?;
-    // SAFETY: replaces the standard outputs with an open file.
-    unsafe {
-        libc::dup2(log.as_raw_fd(), 1);
-        libc::dup2(log.as_raw_fd(), 2);
-    }
-    let mut terminate = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
-    let mut interrupt = signal(SignalKind::interrupt()).map_err(|e| e.to_string())?;
-    let _hangup = signal(SignalKind::hangup()).map_err(|e| e.to_string())?; // ignored
-    let descriptor = lock.as_raw_fd();
+    #[cfg(unix)]
+    let (mut terminate, mut interrupt, _hangup, descriptor) = {
+        use tokio::signal::unix::{SignalKind, signal};
+        // SAFETY: replaces the standard outputs with an open file.
+        unsafe {
+            libc::dup2(log.as_raw_fd(), 1);
+            libc::dup2(log.as_raw_fd(), 2);
+        }
+        (
+            signal(SignalKind::terminate()).map_err(|e| e.to_string())?,
+            signal(SignalKind::interrupt()).map_err(|e| e.to_string())?,
+            signal(SignalKind::hangup()).map_err(|e| e.to_string())?,
+            lock.as_raw_fd(),
+        )
+    };
     let mut delay = 1;
     loop {
         let started = Instant::now();
         let mut command = Command::new(program()?);
-        command.arg("serve").env(LOCK_VARIABLE, descriptor.to_string()).stdin(Stdio::null());
-        // SAFETY: fcntl may be called between fork and exec.
-        unsafe {
-            command.pre_exec(move || {
-                libc::fcntl(descriptor, libc::F_SETFD, 0);
-                Ok(())
-            });
+        command.arg("serve").stdin(Stdio::null());
+        #[cfg(unix)]
+        {
+            command.env(LOCK_VARIABLE, descriptor.to_string());
+            // SAFETY: fcntl may be called between fork and exec.
+            unsafe {
+                command.pre_exec(move || {
+                    libc::fcntl(descriptor, libc::F_SETFD, 0);
+                    Ok(())
+                });
+            }
+        }
+        #[cfg(windows)]
+        {
+            let stdout_log = log.try_clone().map_err(|e| e.to_string())?;
+            let stderr_log = log.try_clone().map_err(|e| e.to_string())?;
+            command.stdout(stdout_log).stderr(stderr_log);
+            let _ = &lock;
+            let _ = LOCK_VARIABLE;
         }
         let mut child = tokio::process::Command::from(command).spawn().map_err(|e| format!("The gateway did not start: {e}"))?;
         let pid = child.id().unwrap_or(0) as i32;
         fs::write(pid_file(), format!("{} {pid}", std::process::id())).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
         let code = loop {
             tokio::select! {
                 code = child.wait() => break Some(code),
@@ -108,18 +129,36 @@ pub async fn supervise() -> Result<(), String> {
                 }
             }
         };
+        #[cfg(windows)]
+        let code = loop {
+            tokio::select! {
+                code = child.wait() => break Some(code),
+                _ = tokio::signal::ctrl_c() => break None,
+                () = tokio::time::sleep(Duration::from_secs(60)) => {
+                    if log.metadata().is_ok_and(|m| m.len() > MAX_LOG_BYTES) {
+                        let _ = log.set_len(0);
+                    }
+                }
+            }
+        };
         let Some(code) = code else {
-            process::signal_process(pid, libc::SIGTERM);
+            process::signal_process(pid, process::SIGTERM);
             let _ = child.wait().await;
             break;
         };
         delay = if started.elapsed() > Duration::from_secs(60) { 1 } else { (delay * 2).min(30) };
         let reason = code.map_or_else(|e| e.to_string(), |c| c.to_string());
         note(&format!("the gateway stopped unexpectedly ({reason}), restarting in {delay} s"));
+        #[cfg(unix)]
         tokio::select! {
             () = tokio::time::sleep(Duration::from_secs(delay)) => {}
             _ = terminate.recv() => break,
             _ = interrupt.recv() => break,
+        }
+        #[cfg(windows)]
+        tokio::select! {
+            () = tokio::time::sleep(Duration::from_secs(delay)) => {}
+            _ = tokio::signal::ctrl_c() => break,
         }
     }
     let _ = fs::remove_file(pid_file());
@@ -222,9 +261,9 @@ fn end() -> Result<(), String> {
         command.ends_with(" supervise") || command.ends_with(" serve")
     };
     let pids: Vec<i32> = text.split_whitespace().filter_map(|p| p.parse().ok()).filter(is_ours).collect();
-    for (signal, seconds) in [(libc::SIGTERM, 60), (libc::SIGKILL, 5)] {
+    for (signal, seconds) in [(process::SIGTERM, 60), (process::SIGKILL, 5)] {
         // The supervisor is first and stops the gateway itself.
-        let targets = if signal == libc::SIGTERM { &pids[..pids.len().min(1)] } else { &pids[..] };
+        let targets = if signal == process::SIGTERM { &pids[..pids.len().min(1)] } else { &pids[..] };
         for pid in targets {
             process::signal_process(*pid, signal);
         }
@@ -244,17 +283,30 @@ pub fn foreground() -> Result<(), String> {
         start()?;
     }
     println!("Showing live output. Ctrl+C returns it to the background.\n");
-    let mut command = Command::new("tail");
-    command.args(["-n", "30", "-F"]).arg(log_file());
-    // SAFETY: signal may be called between fork and exec. Ctrl+C ends only `tail`.
-    unsafe {
-        libc::signal(libc::SIGINT, libc::SIG_IGN);
-        command.pre_exec(|| {
-            libc::signal(libc::SIGINT, libc::SIG_DFL);
-            Ok(())
-        });
+    #[cfg(unix)]
+    {
+        let mut command = Command::new("tail");
+        command.args(["-n", "30", "-F"]).arg(log_file());
+        // SAFETY: signal may be called between fork and exec. Ctrl+C ends only `tail`.
+        unsafe {
+            libc::signal(libc::SIGINT, libc::SIG_IGN);
+            command.pre_exec(|| {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                Ok(())
+            });
+        }
+        command.status().map_err(|e| format!("The output cannot be shown: {e}"))?;
     }
-    command.status().map_err(|e| format!("The output cannot be shown: {e}"))?;
+    #[cfg(windows)]
+    {
+        let _ = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!("Get-Content -Path '{}' -Tail 30 -Wait", log_file().display()),
+            ])
+            .status();
+    }
     println!("\nStill running in the background. onipa --stop stops it.");
     Ok(())
 }
@@ -381,13 +433,13 @@ mod manager {
         fs::remove_file(file()).map_err(|e| format!("{}: {e}", file().display()))
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     fn file() -> PathBuf {
         let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
         base.unwrap_or_else(|| paths::home().join(".config")).join("systemd/user").join(format!("{}.service", name()))
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     pub fn install(program: &std::path::Path) -> Result<(), String> {
         let quote = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%"));
         let variable = paths::custom_home()
@@ -404,15 +456,47 @@ mod manager {
         Ok(())
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     pub fn start() -> Result<(), String> {
         run("systemctl", &["--user", "start", &format!("{}.service", name())])
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     pub fn uninstall() -> Result<(), String> {
         let _ = run("systemctl", &["--user", "disable", &format!("{}.service", name())]);
         fs::remove_file(file()).map_err(|e| format!("{}: {e}", file().display()))?;
         run("systemctl", &["--user", "daemon-reload"])
+    }
+
+    #[cfg(windows)]
+    fn file() -> PathBuf {
+        let appdata = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(paths::home);
+        appdata
+            .join("Microsoft/Windows/Start Menu/Programs/Startup")
+            .join(format!("{}.cmd", name()))
+    }
+
+    #[cfg(windows)]
+    pub fn install(program: &std::path::Path) -> Result<(), String> {
+        let env_line = paths::custom_home()
+            .map(|h| format!("set \"ONIPA_HOME={}\"\r\n", h.display()))
+            .unwrap_or_default();
+        write(format!(
+            "@echo off\r\n{env_line}start \"\" /B \"{}\" supervise\r\n",
+            program.display()
+        ))
+    }
+
+    #[cfg(windows)]
+    pub fn start() -> Result<(), String> {
+        let mut command = Command::new(program()?);
+        command.arg("supervise").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        process::own_group(&mut command).spawn().map_err(|e| format!("onipa cannot be started: {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub fn uninstall() -> Result<(), String> {
+        fs::remove_file(file()).map_err(|e| format!("{}: {e}", file().display()))
     }
 }

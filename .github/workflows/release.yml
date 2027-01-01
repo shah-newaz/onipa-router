@@ -67,3 +67,50 @@ jobs:
           tar -czf "$ARCHIVE" -C "target/$TARGET/release" onipa
           shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256"
           gh release upload "$TAG" "$ARCHIVE" "$ARCHIVE.sha256" --clobber
+
+  windows:
+    name: windows-x86_64
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        shell: bash
+        run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add "$TARGET"
+
+      - name: Take the version from the tag
+        shell: bash
+        run: |
+          version=${TAG#v}
+          if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::The release tag must look like v1.2.3"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          perl -pi -e "s/^version = .*/version = \"$version\"/ if 1 .. /^\\[dependencies\\]/" Cargo.toml
+
+      - name: Build
+        run: cargo build --release --target $env:TARGET
+
+      - name: Build NSIS installer
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
+          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          & $makensis "/DEXE_PATH=..\target\$env:TARGET\release\onipa.exe" "/DVERSION=$env:VERSION" scripts\onipa.nsi
+          Compress-Archive -Force -Path "target\$env:TARGET\release\onipa.exe" -DestinationPath "onipa-windows-x86_64.zip"
+          (Get-FileHash "onipa-setup-$env:VERSION.exe" -Algorithm SHA256).Hash.ToLower() + "  onipa-setup-$env:VERSION.exe" | Out-File -Encoding ascii "onipa-setup-$env:VERSION.exe.sha256"
+          (Get-FileHash "onipa-windows-x86_64.zip" -Algorithm SHA256).Hash.ToLower() + "  onipa-windows-x86_64.zip" | Out-File -Encoding ascii "onipa-windows-x86_64.zip.sha256"
+
+      - name: Attach to release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$TAG" \
+            "onipa-setup-${VERSION}.exe" "onipa-setup-${VERSION}.exe.sha256" \
+            "onipa-windows-x86_64.zip" "onipa-windows-x86_64.zip.sha256" --clobber

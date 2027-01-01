@@ -3,6 +3,7 @@
 use crate::paths;
 use std::fs;
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 
 /// Read the key, or make one the first time.
@@ -26,7 +27,11 @@ pub fn set_api_key(key: &str) -> io::Result<()> {
     }
     fs::create_dir_all(paths::config_folder())?;
     let temporary = paths::config_folder().join(format!("api_key.{}.tmp", std::process::id()));
-    let mut file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&temporary)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(&temporary)?;
     writeln!(file, "{key}")?;
     fs::rename(temporary, paths::api_key())
 }

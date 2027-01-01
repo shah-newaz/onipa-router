@@ -545,16 +545,30 @@ pub async fn serve(config: Config) -> Result<(), String> {
     println!("Running: {}", gateway.backends.detect().await.map_or("none".into(), |m| m.name));
     println!("Provider: {}", gateway.agents.active());
 
-    use tokio::signal::unix::{SignalKind, signal};
-    let mut terminate = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
-    let mut interrupt = signal(SignalKind::interrupt()).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    let (mut terminate, mut interrupt) = {
+        use tokio::signal::unix::{SignalKind, signal};
+        (signal(SignalKind::terminate()).map_err(|e| e.to_string())?, signal(SignalKind::interrupt()).map_err(|e| e.to_string())?)
+    };
     loop {
+        #[cfg(unix)]
         let (stream, client) = tokio::select! {
             _ = terminate.recv() => break,
             _ = interrupt.recv() => break,
             accepted = listener.accept() => match accepted {
                 Ok(accepted) => accepted,
                 Err(_) => { // such as too many open files
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+            },
+        };
+        #[cfg(windows)]
+        let (stream, client) = tokio::select! {
+            _ = tokio::signal::ctrl_c() => break,
+            accepted = listener.accept() => match accepted {
+                Ok(accepted) => accepted,
+                Err(_) => {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 }

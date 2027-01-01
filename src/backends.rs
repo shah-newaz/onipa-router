@@ -205,9 +205,9 @@ impl Backends {
             (self.living_groups(), listeners)
         };
         for (signal, name, wait) in [
-            (libc::SIGINT, "SIGINT", config.stop_grace_seconds),
-            (libc::SIGTERM, "SIGTERM", 5),
-            (libc::SIGKILL, "SIGKILL", 5),
+            (process::SIGINT, "SIGINT", config.stop_grace_seconds),
+            (process::SIGTERM, "SIGTERM", 5),
+            (process::SIGKILL, "SIGKILL", 5),
         ] {
             let (groups, pids) = running().await;
             if groups.is_empty() && pids.is_empty() {

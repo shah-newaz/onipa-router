@@ -135,24 +135,22 @@ curl -fL https://github.com/shah-newaz/onipa-router/releases/latest/download/oni
 
 ### Windows
 
-> [!NOTE]
-> **Windows support status:** Native installer tooling is included (`scripts/install.ps1` and `scripts/onipa.nsi` for NSIS). Full native `onipa.exe` compilation still requires porting the Unix-only process/service/permission helpers in `src/process.rs`, `src/service.rs`, and `src/access.rs` behind `#[cfg(windows)]`.
+> **Best for:** Windows 10/11 (x86_64). Each GitHub release includes both a native **NSIS installer** (`onipa-setup-<version>.exe`) and a portable zip (`onipa-windows-x86_64.zip`).
 
-**Option 1 — PowerShell installer script** (once you have `onipa.exe`):
+**Option 1 — NSIS installer (recommended):**
+Download `onipa-setup-<version>.exe` from the [latest release](https://github.com/shah-newaz/onipa-router/releases/latest) and run it. It installs `onipa.exe` into `%LOCALAPPDATA%\Onipa\bin` and adds it to your user `PATH`.
+
+**Option 2 — Portable zip + PowerShell script:**
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\install.ps1
-# Or specify a custom path:
+# Extract onipa-windows-x86_64.zip, then run:
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -ExePath path\to\onipa.exe
 ```
 
-This copies `onipa.exe` into `%LOCALAPPDATA%\Onipa\bin` and adds it to your user `PATH`.
-
-**Option 2 — Build the NSIS setup executable** (with `makensis` installed):
+**Option 3 — Build the NSIS installer locally** (with `makensis` installed):
 
 ```sh
-makensis scripts/onipa.nsi
-# Produces onipa-setup-1.0.0.exe
+makensis /DEXE_PATH=..\target\release\onipa.exe /DVERSION=1.0.0 scripts/onipa.nsi
 ```
 
 ### Build from source

@@ -184,6 +184,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
     } else {
         words.first().copied().unwrap_or("help")
     };
+    #[cfg(unix)]
     if !["serve", "supervise"].contains(&command) {
         // SAFETY: lets "onipa --commands | head" end quietly.
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };

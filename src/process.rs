@@ -1,12 +1,27 @@
 //! Starting, finding and stopping programs.
 
 use std::collections::{HashMap, HashSet};
-use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 
-/// Run the command in its own session, so that it and its children can be stopped together.
+#[cfg(unix)]
+pub const SIGINT: i32 = libc::SIGINT;
+#[cfg(unix)]
+pub const SIGTERM: i32 = libc::SIGTERM;
+#[cfg(unix)]
+pub const SIGKILL: i32 = libc::SIGKILL;
+
+#[cfg(windows)]
+pub const SIGINT: i32 = 2;
+#[cfg(windows)]
+pub const SIGTERM: i32 = 15;
+#[cfg(windows)]
+pub const SIGKILL: i32 = 9;
+
+/// Run the command in its own session (Unix), so that it and its children can be stopped together.
+#[cfg(unix)]
 pub fn own_group(command: &mut Command) -> &mut Command {
+    use std::os::unix::process::CommandExt;
     // SAFETY: only calls functions that are safe between fork and exec.
     unsafe {
         command.pre_exec(|| {
@@ -19,30 +34,85 @@ pub fn own_group(command: &mut Command) -> &mut Command {
     }
 }
 
+#[cfg(windows)]
+pub fn own_group(command: &mut Command) -> &mut Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+}
+
+#[cfg(unix)]
 pub fn signal_group(group: i32, signal: i32) -> bool {
     // SAFETY: plain system call.
     group > 1 && unsafe { libc::killpg(group, signal) == 0 }
+}
+
+#[cfg(windows)]
+pub fn signal_group(group: i32, signal: i32) -> bool {
+    signal_process(group, signal)
 }
 
 pub fn group_alive(group: i32) -> bool {
     signal_group(group, 0)
 }
 
+#[cfg(unix)]
 pub fn signal_process(pid: i32, signal: i32) -> bool {
     // SAFETY: plain system call.
     pid > 1 && unsafe { libc::kill(pid, signal) == 0 }
 }
 
+#[cfg(windows)]
+pub fn signal_process(pid: i32, signal: i32) -> bool {
+    if pid <= 0 {
+        return false;
+    }
+    if signal == 0 {
+        let output = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output();
+        return output.is_ok_and(|o| {
+            let text = String::from_utf8_lossy(&o.stdout);
+            text.contains(&format!("\"{pid}\""))
+        });
+    }
+    let mut args = vec!["/T", "/PID", &pid.to_string()];
+    let pid_str = pid.to_string();
+    args = if signal == SIGKILL || signal == SIGTERM {
+        vec!["/F", "/T", "/PID", &pid_str]
+    } else {
+        vec!["/T", "/PID", &pid_str]
+    };
+    Command::new("taskkill").args(args).status().is_ok_and(|s| s.success())
+}
+
+#[cfg(unix)]
 pub fn group_of(pid: i32) -> Option<i32> {
     // SAFETY: plain system call.
     let group = unsafe { libc::getpgid(pid) };
     (group >= 0).then_some(group)
 }
 
-/// One field of `ps`, such as `command` or `lstart`; empty if the process is gone.
+#[cfg(windows)]
+pub fn group_of(pid: i32) -> Option<i32> {
+    (pid > 0).then_some(pid)
+}
+
+/// One field of `ps` (Unix) or process description (Windows); empty if the process is gone.
+#[cfg(unix)]
 pub fn describe(pid: i32, field: &str) -> String {
     let output = Command::new("ps").args(["-o", &format!("{field}="), "-p", &pid.to_string()]).env("LC_ALL", "C").output();
     output.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+}
+
+#[cfg(windows)]
+pub fn describe(pid: i32, _field: &str) -> String {
+    if signal_process(pid, 0) {
+        "onipa".into()
+    } else {
+        String::new()
+    }
 }
 
 /// Processes that listen on any of the ports, except this one.
@@ -90,7 +160,7 @@ mod system {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 mod system {
     use super::*;
     use std::fs;
@@ -125,5 +195,35 @@ mod system {
 
     pub fn holders(files: &[PathBuf]) -> HashMap<PathBuf, i32> {
         open_files().filter(|(_, target)| files.contains(target)).map(|(pid, target)| (target, pid)).collect()
+    }
+}
+
+#[cfg(windows)]
+mod system {
+    use super::*;
+
+    pub fn listeners(ports: &HashSet<u16>) -> HashSet<i32> {
+        let output = Command::new("netstat").args(["-ano", "-p", "tcp"]).output();
+        let Ok(output) = output else {
+            return HashSet::new();
+        };
+        let mut found = HashSet::new();
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if fields.len() >= 5 && fields[3].eq_ignore_ascii_case("LISTENING") {
+                if let Some(port) = fields[1].rsplit(':').next().and_then(|p| p.parse::<u16>().ok()) {
+                    if ports.contains(&port) {
+                        if let Ok(pid) = fields[4].parse::<i32>() {
+                            found.insert(pid);
+                        }
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    pub fn holders(_files: &[PathBuf]) -> HashMap<PathBuf, i32> {
+        HashMap::new()
     }
 }

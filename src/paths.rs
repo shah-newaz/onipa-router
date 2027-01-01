@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map_or_else(|| PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" }), PathBuf::from)
 }
 
 pub fn custom_home() -> Option<PathBuf> {
@@ -14,8 +16,19 @@ fn folder(variable: &str, default: &str) -> PathBuf {
     if let Some(custom) = custom_home() {
         return custom;
     }
-    let base = std::env::var_os(variable).map(PathBuf::from).filter(|p| p.is_absolute());
-    base.unwrap_or_else(|| home().join(default)).join("onipa")
+    #[cfg(windows)]
+    {
+        let _ = (variable, default);
+        let base = std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("APPDATA"))
+            .map(PathBuf::from);
+        return base.unwrap_or_else(home).join("Onipa");
+    }
+    #[cfg(not(windows))]
+    {
+        let base = std::env::var_os(variable).map(PathBuf::from).filter(|p| p.is_absolute());
+        base.unwrap_or_else(|| home().join(default)).join("onipa")
+    }
 }
 
 pub fn config_folder() -> PathBuf {
