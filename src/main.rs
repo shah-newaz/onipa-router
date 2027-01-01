@@ -33,7 +33,9 @@ onipa: one address for your local models and coding agents
   onipa --dangerously-expose-tunnel --tunnel-provider <name>
                              provider: localhost.run, pinggy.io, cloudflare, sslip.io, or custom
   onipa --dangerously-expose-tunnel --custom [--config <path>]
-                             configure a custom tunnel interactively or from a YAML/JSON file
+                             configure a custom SSH tunnel interactively or from a YAML/JSON file
+  onipa --dangerously-expose-tunnel --custom-managed
+                             configure a managed relay tunnel (e.g. rathole, frp, chisel) without SSH
   onipa --dangerously-expose-tunnel --save [--set-default]
                              save the tunnel config (and optionally set it as default)
   onipa --dangerously-expose-tunnel --list
@@ -164,6 +166,11 @@ fn parse_tunnel_flags(arguments: &[String]) -> Result<ParsedTunnelFlags, String>
             }
             "custom" if has_expose => {
                 options.custom = true;
+                options.provider = Some(tunnel::Provider::Custom);
+                index += 1;
+            }
+            "custom-managed" if has_expose => {
+                options.custom_managed = true;
                 options.provider = Some(tunnel::Provider::Custom);
                 index += 1;
             }

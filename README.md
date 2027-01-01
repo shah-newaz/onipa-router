@@ -299,7 +299,8 @@ agents:
 | `onipa --foreground` | Show live output; Ctrl+C returns it to the background |
 | `onipa --dangerously-expose-tunnel` | Expose the gateway (uses saved default if set, otherwise `localhost.run`) |
 | `onipa --dangerously-expose-tunnel --tunnel-provider <name>` | Choose `localhost.run`, `pinggy.io`, `cloudflare`, `sslip.io`, or `custom` |
-| `onipa --dangerously-expose-tunnel --custom [--config <path>]` | Configure a custom tunnel interactively or from a YAML/JSON file |
+| `onipa --dangerously-expose-tunnel --custom [--config <path>]` | Configure a custom SSH tunnel interactively or from a YAML/JSON file |
+| `onipa --dangerously-expose-tunnel --custom-managed` | Configure a managed relay tunnel (e.g. `rathole`, `frp`, `chisel`) without SSH |
 | `onipa --dangerously-expose-tunnel --save [--set-default]` | Save the tunnel config as a named profile (optionally set as default) |
 | `onipa --dangerously-expose-tunnel --list` | List all saved tunnel configs |
 | `onipa --dangerously-expose-tunnel --tunnel <name> [--set-default]` | Reuse a previously saved tunnel config |

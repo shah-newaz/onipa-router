@@ -121,6 +121,7 @@ pub struct SavedConfig {
 pub struct StartOptions {
     pub provider: Option<Provider>,
     pub custom: bool,
+    pub custom_managed: bool,
     pub config_path: Option<String>,
     pub saved_name: Option<String>,
     pub save: bool,
@@ -940,11 +941,25 @@ fn start_custom(config: &Config, profile: &SavedConfig) -> Result<State, String>
     let local_host = own_address(config);
     let local_port = config.port;
 
-    let mut command = if let Some(raw_cmd) = profile.command.as_deref().filter(|s| !s.trim().is_empty()) {
-        let expanded = raw_cmd
+    let command = if let Some(raw_cmd) = profile.command.as_deref().filter(|s| !s.trim().is_empty()) {
+        let mut expanded = raw_cmd
             .replace("{local_host}", local_host)
             .replace("{local_port}", &local_port.to_string());
-        let parts = shell_words::split(&expanded).map_err(|e| format!("Invalid custom command: {e}"))?;
+        if let Some(ep) = profile.permanent_endpoint.as_deref() {
+            expanded = expanded.replace("{endpoint}", ep);
+        }
+        if let Some(host) = profile.host.as_deref() {
+            expanded = expanded.replace("{server}", host);
+        }
+        if let Some(rport) = profile.remote_port {
+            expanded = expanded.replace("{remote_port}", &rport.to_string());
+        }
+        expanded
+    } else {
+        String::new()
+    };
+    let mut command = if !command.is_empty() {
+        let parts = shell_words::split(&command).map_err(|e| format!("Invalid custom command: {e}"))?;
         let Some((program, args)) = parts.split_first() else {
             return Err("Custom tunnel command is empty.".into());
         };
@@ -1019,6 +1034,37 @@ fn start_custom(config: &Config, profile: &SavedConfig) -> Result<State, String>
     })
 }
 
+fn prompt_custom_managed_fields() -> Result<SavedConfig, String> {
+    let name = valid_profile_name(&prompt_with_default("Managed tunnel name", "managed-tunnel")?)?;
+    let endpoint = prompt_permanent_endpoint()?;
+    let command = prompt("Relay command (e.g. rathole -c ~/.config/rathole.toml or chisel client {server} R:{remote_port}:{local_host}:{local_port}): ")?;
+    if command.trim().is_empty() {
+        return Err("Managed tunnel command cannot be empty.".into());
+    }
+    let server = prompt("Relay server address (optional, used for {server}): ")?;
+    let server = (!server.is_empty()).then_some(server);
+    let remote_port_raw = prompt("Remote port (optional, used for {remote_port}): ")?;
+    let remote_port = if remote_port_raw.is_empty() {
+        None
+    } else {
+        Some(remote_port_raw.parse::<u16>().map_err(|_| "Remote port must be a number (1-65535).")?)
+    };
+    let allowed_ips = prompt_allowed_ips()?;
+    Ok(SavedConfig {
+        name,
+        provider: Provider::Custom.name().into(),
+        allowed_ips,
+        permanent_endpoint: endpoint,
+        host: server,
+        user: None,
+        ssh_port: None,
+        remote_port,
+        remote_bind: None,
+        identity_file: None,
+        command: Some(command),
+    })
+}
+
 /// Start a saved tunnel profile by name (used by `!tunnel <name>` and `--tunnel <name>`).
 pub fn start_named(name: &str) -> Result<State, String> {
     let profile = load_profile(name)?;
@@ -1040,6 +1086,10 @@ pub fn start_with_options(opts: &StartOptions) -> Result<State, String> {
         p
     } else if let Some(saved_name) = opts.saved_name.as_deref() {
         load_profile(saved_name)?
+    } else if opts.custom_managed {
+        let p = prompt_custom_managed_fields()?;
+        save_profile(&p)?;
+        p
     } else if opts.custom || opts.provider == Some(Provider::Custom) {
         let p = prompt_custom_fields(None)?;
         save_profile(&p)?;
