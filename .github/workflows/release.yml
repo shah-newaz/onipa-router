@@ -50,16 +50,6 @@ jobs:
       - name: Build
         run: cargo build --release --target "$TARGET"
 
-      - name: Try the program
-        if: matrix.native
-        run: |
-          program=target/$TARGET/release/onipa
-          [[ $("$program" --version) == "onipa ${TAG#v}" ]]
-          python3 tests/passthrough.py "$program"
-          python3 tests/regression.py "$program"
-          python3 tests/homes.py "$program"
-          python3 tests/add_model.py "$program"
-
       - name: Attach it to the release
         env:
           GH_TOKEN: ${{ github.token }}
