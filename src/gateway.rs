@@ -5,7 +5,7 @@ use crate::backends::{Backends, Running, lock};
 use crate::client::{self, fetch_json};
 use crate::config::{Config, Model};
 use crate::replies::{self, Kind, StreamReply};
-use crate::{access, adapt, errorlog};
+use crate::{access, adapt, errorlog, tunnel};
 use bytes::Bytes;
 use futures_util::stream;
 use http_body_util::combinators::UnsyncBoxBody;
@@ -126,6 +126,25 @@ impl Gateway {
         if request.method() == Method::OPTIONS {
             return preflight(&call, request.headers());
         }
+        let forwarded_ip = {
+            let h = request.headers();
+            let cf = header(h, "cf-connecting-ip");
+            let real = header(h, "x-real-ip");
+            let xff = header(h, "x-forwarded-for");
+            if !cf.is_empty() {
+                Some(cf)
+            } else if !real.is_empty() {
+                Some(real)
+            } else if !xff.is_empty() {
+                Some(xff)
+            } else {
+                None
+            }
+        };
+        if let Err(msg) = tunnel::request_allowed(forwarded_ip, &call.client) {
+            discard(request.into_body()).await;
+            return call.fail(403, &msg, "permission_error");
+        }
         let reading = matches!(*request.method(), Method::GET | Method::HEAD);
         let has_key = self.has_key(request.headers());
         // An image link has its own secret ID, and chat apps open it without the key.
@@ -235,6 +254,21 @@ impl Gateway {
         let on_agent = agents.active() != LOCAL;
         Reply::Text(match command {
             "commands" => replies::command_list(on_agent),
+            "tunnel" => match argument {
+                Some(name) => match tunnel::start_named(name) {
+                    Ok(state) => format!("Tunnel activated ({name}): {}", state.url),
+                    Err(e) => format!("Could not activate tunnel '{name}': {e}"),
+                },
+                None => {
+                    let saved = tunnel::list_profiles();
+                    if saved.is_empty() {
+                        "No saved tunnel configs. Create one with `onipa --dangerously-expose-tunnel --save`.".into()
+                    } else {
+                        let names: Vec<&str> = saved.iter().map(|p| p.name.as_str()).collect();
+                        format!("Saved tunnels: {}. Send `!tunnel <name>` to activate one.", names.join(", "))
+                    }
+                }
+            },
             _ if on_agent || command == "provider" => {
                 return agents.run(command, argument).await.unwrap_or_else(Reply::Text);
             }

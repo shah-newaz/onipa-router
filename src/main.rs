@@ -29,9 +29,17 @@ onipa: one address for your local models and coding agents
   onipa --foreground         show its live output; Ctrl+C returns it to the background
 
   onipa --dangerously-expose-tunnel
-                             expose the gateway through a free tunnel service (default: localhost.run)
-  onipa --tunnel-provider <name>
-                             provider: localhost.run, pinggy.io, cloudflare, or sslip.io
+                             expose the gateway through a tunnel (default: saved default or localhost.run)
+  onipa --dangerously-expose-tunnel --tunnel-provider <name>
+                             provider: localhost.run, pinggy.io, cloudflare, sslip.io, or custom
+  onipa --dangerously-expose-tunnel --custom [--config <path>]
+                             configure a custom tunnel interactively or from a YAML/JSON file
+  onipa --dangerously-expose-tunnel --save [--set-default]
+                             save the tunnel config (and optionally set it as default)
+  onipa --dangerously-expose-tunnel --list
+                             list all saved tunnel configs
+  onipa --dangerously-expose-tunnel --tunnel <name> [--set-default]
+                             start a previously saved tunnel config
   onipa --stop-tunnel        close an active tunnel
 
   onipa --add-local-model    add a model by answering a few questions
@@ -84,40 +92,88 @@ fn in_runtime(work: impl Future<Output = Result<(), String>>) -> Result<(), Stri
     result
 }
 
-fn parse_tunnel_flags(arguments: &[String]) -> Result<(bool, Option<tunnel::Provider>, Vec<String>), String> {
+struct ParsedTunnelFlags {
+    expose: bool,
+    list: bool,
+    options: tunnel::StartOptions,
+    rest: Vec<String>,
+}
+
+fn parse_tunnel_flags(arguments: &[String]) -> Result<ParsedTunnelFlags, String> {
     let mut expose = false;
-    let mut provider = None;
+    let mut list = false;
+    let mut options = tunnel::StartOptions::default();
+    let has_expose = arguments
+        .iter()
+        .any(|a| a.strip_prefix("--").unwrap_or(a) == "dangerously-expose-tunnel");
     let mut rest = Vec::with_capacity(arguments.len());
     let mut index = 0;
     while index < arguments.len() {
         let arg = arguments[index].as_str();
         let stripped = arg.strip_prefix("--").unwrap_or(arg);
-        if stripped == "dangerously-expose-tunnel" {
-            expose = true;
-            index += 1;
-            continue;
+        match stripped {
+            "dangerously-expose-tunnel" => {
+                expose = true;
+                index += 1;
+            }
+            "custom" if has_expose => {
+                options.custom = true;
+                options.provider = Some(tunnel::Provider::Custom);
+                index += 1;
+            }
+            "save" if has_expose => {
+                options.save = true;
+                index += 1;
+            }
+            "list" if has_expose => {
+                list = true;
+                index += 1;
+            }
+            "set-default" if has_expose => {
+                options.set_default = true;
+                index += 1;
+            }
+            "tunnel-provider" => {
+                let value = arguments.get(index + 1).ok_or(
+                    "Missing value for --tunnel-provider. Choose one of: localhost.run, pinggy.io, cloudflare, sslip.io, custom",
+                )?;
+                options.provider = Some(tunnel::Provider::parse(value)?);
+                index += 2;
+            }
+            "tunnel" if has_expose => {
+                let value = arguments.get(index + 1).ok_or("Missing tunnel name for --tunnel <name>.")?;
+                options.saved_name = Some(value.clone());
+                index += 2;
+            }
+            "config" if has_expose => {
+                let value = arguments.get(index + 1).ok_or("Missing file path for --config <path>.")?;
+                options.config_path = Some(value.clone());
+                index += 2;
+            }
+            _ => {
+                if let Some(value) = stripped.strip_prefix("tunnel-provider=") {
+                    options.provider = Some(tunnel::Provider::parse(value)?);
+                    index += 1;
+                } else if has_expose && let Some(value) = stripped.strip_prefix("tunnel=") {
+                    options.saved_name = Some(value.to_string());
+                    index += 1;
+                } else if has_expose && let Some(value) = stripped.strip_prefix("config=") {
+                    options.config_path = Some(value.to_string());
+                    index += 1;
+                } else {
+                    rest.push(arguments[index].clone());
+                    index += 1;
+                }
+            }
         }
-        if stripped == "tunnel-provider" {
-            let value = arguments.get(index + 1).ok_or(
-                "Missing value for --tunnel-provider. Choose one of: localhost.run, pinggy.io, cloudflare, sslip.io",
-            )?;
-            provider = Some(tunnel::Provider::parse(value)?);
-            index += 2;
-            continue;
-        }
-        if let Some(value) = stripped.strip_prefix("tunnel-provider=") {
-            provider = Some(tunnel::Provider::parse(value)?);
-            index += 1;
-            continue;
-        }
-        rest.push(arguments[index].clone());
-        index += 1;
     }
-    Ok((expose, provider, rest))
+    Ok(ParsedTunnelFlags { expose, list, options, rest })
 }
 
 fn run(arguments: &[String]) -> Result<(), String> {
-    let (expose_tunnel, tunnel_provider, remaining) = parse_tunnel_flags(arguments)?;
+    let parsed = parse_tunnel_flags(arguments)?;
+    let (expose_tunnel, list_tunnels, tunnel_opts, remaining) =
+        (parsed.expose, parsed.list, parsed.options, parsed.rest);
     // "onipa start" works like "onipa --start". The value of --set stays as it is.
     let mut words: Vec<&str> = remaining.iter().map(String::as_str).collect();
     for word in words.iter_mut().take(2) {
@@ -132,17 +188,20 @@ fn run(arguments: &[String]) -> Result<(), String> {
         // SAFETY: lets "onipa --commands | head" end quietly.
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     }
-    if tunnel_provider.is_some() && !expose_tunnel {
+    if tunnel_opts.provider.is_some() && !expose_tunnel {
         return Err("--tunnel-provider requires --dangerously-expose-tunnel.".into());
     }
-    let provider = tunnel_provider.unwrap_or(tunnel::Provider::LocalhostRun);
+    if list_tunnels {
+        tunnel::print_list();
+        return Ok(());
+    }
     match (command, &words[words.len().min(1)..]) {
         ("expose-tunnel", []) => {
             install::create_config()?;
             if !service::is_running() {
                 service::start()?;
             }
-            tunnel::start(provider).map(drop)?;
+            tunnel::start_with_options(&tunnel_opts).map(drop)?;
         }
         ("stop-tunnel", []) => {
             if tunnel::stop()? {
@@ -151,7 +210,10 @@ fn run(arguments: &[String]) -> Result<(), String> {
                 println!("No tunnel is active.");
             }
         }
-        ("help" | "-h", _) => print!("{HELP}"),
+        ("help" | "-h", _) => {
+            print!("{HELP}");
+            println!("\n{}", tunnel::CUSTOM_CONFIG_HELP);
+        }
         ("version" | "-V", []) => println!("onipa {}", env!("CARGO_PKG_VERSION")),
         ("commands", []) => show_commands(),
         ("key", rest) => return key(rest),
@@ -168,7 +230,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
                 "start" => {
                     service::start()?;
                     if expose_tunnel {
-                        tunnel::start(provider).map(drop)?;
+                        tunnel::start_with_options(&tunnel_opts).map(drop)?;
                     }
                 }
                 "foreground" => {
@@ -176,20 +238,20 @@ fn run(arguments: &[String]) -> Result<(), String> {
                         if !service::is_running() {
                             service::start()?;
                         }
-                        tunnel::start(provider).map(drop)?;
+                        tunnel::start_with_options(&tunnel_opts).map(drop)?;
                     }
                     service::foreground()?;
                 }
                 "install-service" => {
                     service::install_service()?;
                     if expose_tunnel {
-                        tunnel::start(provider).map(drop)?;
+                        tunnel::start_with_options(&tunnel_opts).map(drop)?;
                     }
                 }
                 _ => {
                     config::Config::load().map(drop).and_then(|()| service::stop()).and_then(|()| service::start())?;
                     if expose_tunnel {
-                        tunnel::start(provider).map(drop)?;
+                        tunnel::start_with_options(&tunnel_opts).map(drop)?;
                     }
                 }
             }
