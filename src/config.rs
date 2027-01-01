@@ -232,6 +232,39 @@ pub fn prepare(command: &str, folder: Option<&str>, env: &Env, search_path: &str
     Ok(prepared)
 }
 
+pub fn set_port(port: u16) -> Result<(), String> {
+    if port == 0 {
+        return Err("Port must be between 1 and 65535.".into());
+    }
+    let path = paths::config();
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut replaced = false;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if !replaced && line == trimmed && trimmed.starts_with("port:") {
+            let comment = line
+                .find('#')
+                .map(|idx| format!(" {}", line[idx..].trim_end()))
+                .unwrap_or_default();
+            out.push(format!("port: {port}{comment}"));
+            replaced = true;
+        } else {
+            out.push(line.to_string());
+        }
+    }
+    if !replaced {
+        out.push(format!("port: {port}"));
+    }
+    let mut updated = out.join("\n");
+    updated.push('\n');
+    let parsed = Config::parse(&updated)?;
+    if parsed.port != port {
+        return Err(format!("Could not update port in {}.", path.display()));
+    }
+    std::fs::write(&path, updated).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 pub fn find_program(name: &str, search_path: &str) -> Option<PathBuf> {
     #[cfg(unix)]
     {

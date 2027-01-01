@@ -293,7 +293,8 @@ agents:
 
 | Command | Effect |
 |---|---|
-| `onipa --start`, `--stop`, `--restart` | Run it in the background |
+| `onipa --start`, `--stop`, `--restart` | Run it in the background (default port: **`9901`**) |
+| `onipa --start --port <port>` (or `onipa --start <port>`) | Start on a custom port and **save it** in `config.yml` for future runs/restarts |
 | `onipa --status` | Show whether it runs, its addresses, the active tunnel and model, and mistakes in the config |
 | `onipa --foreground` | Show live output; Ctrl+C returns it to the background |
 | `onipa --dangerously-expose-tunnel` | Expose the gateway (uses saved default if set, otherwise `localhost.run`) |

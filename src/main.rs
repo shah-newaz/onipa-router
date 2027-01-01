@@ -22,7 +22,7 @@ use std::process::ExitCode;
 const HELP: &str = "\
 onipa: one address for your local models and coding agents
 
-  onipa --start              start in the background; it restarts itself after a crash
+  onipa --start [--port <n>] start in the background (default port 9901; saves custom port)
   onipa --stop               stop it, and the model, agents and tunnel it started
   onipa --restart            stop and start
   onipa --status             show whether it runs, its addresses, tunnel and active model
@@ -110,6 +110,32 @@ fn in_runtime(work: impl Future<Output = Result<(), String>>) -> Result<(), Stri
     let result = runtime.block_on(work);
     runtime.shutdown_background();
     result
+}
+
+fn parse_port_value(raw: &str) -> Result<u16, String> {
+    let port: u16 = raw
+        .trim()
+        .parse()
+        .map_err(|_| format!("Invalid port {raw:?}. Enter a number between 1 and 65535."))?;
+    if port == 0 {
+        return Err("Port must be between 1 and 65535.".into());
+    }
+    Ok(port)
+}
+
+fn parse_start_port(rest: &[&str]) -> Result<Option<u16>, String> {
+    match rest {
+        [] => Ok(None),
+        ["--port", raw] | ["port", raw] => parse_port_value(raw).map(Some),
+        [flag] if flag.starts_with("--port=") => {
+            parse_port_value(flag.trim_start_matches("--port=")).map(Some)
+        }
+        [flag] if flag.starts_with("port=") => {
+            parse_port_value(flag.trim_start_matches("port=")).map(Some)
+        }
+        [raw] if raw.chars().all(|c| c.is_ascii_digit()) => parse_port_value(raw).map(Some),
+        _ => Err(format!("Unknown arguments: {}", rest.join(" "))),
+    }
 }
 
 struct ParsedTunnelFlags {
@@ -246,8 +272,19 @@ fn run(arguments: &[String]) -> Result<(), String> {
         ("uninstall", []) => return install::uninstall(),
         ("status", []) => return service::status(),
         ("stop", []) => return service::stop(),
-        ("start" | "restart" | "foreground" | "install-service", []) => {
+        ("start" | "restart" | "foreground" | "install-service", rest) => {
+            let custom_port = if rest.is_empty() {
+                None
+            } else if matches!(command, "start" | "restart" | "foreground") {
+                parse_start_port(rest)?
+            } else {
+                return Err(format!("Unknown: onipa {}\n\n{HELP}", arguments.join(" ")));
+            };
             install::create_config()?;
+            if let Some(port) = custom_port {
+                config::set_port(port)?;
+                println!("Saved port {port} to {}", paths::config().display());
+            }
             match command {
                 "start" => {
                     service::start()?;
