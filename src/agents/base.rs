@@ -629,7 +629,7 @@ impl Program {
     pub async fn stop(&self) {
         lock(&self.input).take();
         let mut exited = self.exited.clone();
-        for (signal, seconds) in [(libc::SIGTERM, 8), (libc::SIGKILL, 3)] {
+        for (signal, seconds) in [(process::SIGTERM, 8), (process::SIGKILL, 3)] {
             if *exited.borrow() {
                 return;
             }
@@ -647,7 +647,7 @@ pub async fn end_process(pid: i32, expected: &str) -> Result<()> {
     if !is_there() {
         return Ok(());
     }
-    process::signal_process(pid, libc::SIGTERM);
+    process::signal_process(pid, process::SIGTERM);
     let deadline = Instant::now() + Duration::from_secs(15);
     while is_there() {
         if Instant::now() > deadline {
