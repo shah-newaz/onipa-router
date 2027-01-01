@@ -471,3 +471,16 @@ To release, publish a GitHub release with a tag such as `v1.0.0`. The
 | `agents/` | Agents. To add one, implement `Provider` and list it in `agents/mod.rs` and `config.rs` |
 | `config.rs`, `template.yml`, `paths.rs`, `access.rs` | Settings and the key |
 | `metrics.rs`, `errorlog.rs` | Hardware readings, error log |
+
+## License & Credits
+
+Built with love by **A B M Shahnewaz Rifat**.
+
+Copyright (c) 2027 A B M Shahnewaz Rifat. All rights reserved.
+
+This project is distributed under the **Onipa Router Source-Available License** ([LICENSE](LICENSE)):
+- You may freely use and redistribute **unmodified, verbatim copies** with attribution and license notices intact.
+- You may **not** modify, redistribute modified versions, rebrand, or remove author credits without prior written permission.
+- The software is provided **"AS IS"**, without warranty of any kind.
+
+Run `onipa --credits` to view credits, license terms, and the full disclaimer in the terminal.

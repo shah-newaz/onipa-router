@@ -2,8 +2,10 @@
 name = "onipa"
 version = "1.0.0"
 edition = "2024"
+authors = ["A B M Shahnewaz Rifat"]
 description = "One address for your local models and coding agents"
 repository = "https://github.com/shah-newaz/onipa-router"
+license-file = "LICENSE"
 publish = false
 
 [dependencies]

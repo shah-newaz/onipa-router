@@ -54,7 +54,27 @@ onipa: one address for your local models and coding agents
   onipa --uninstall-service  no longer do that
   onipa --uninstall          remove the program and the service, keep your settings
 
+  onipa --credits            show author credits, license terms and disclaimer
   onipa --version            show the version
+";
+
+const CREDITS: &str = "\
+Built with love by A B M Shahnewaz Rifat.
+
+Copyright (c) 2027 A B M Shahnewaz Rifat. All rights reserved.
+
+License: Onipa Router Source-Available License (Verbatim Redistribution Only)
+You may freely use and share unmodified copies of this software with this notice
+and attribution intact. Modification, redistribution of modified copies, and
+rebranding are not permitted without prior written permission. See LICENSE.
+
+Disclaimer:
+THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT. IN NO EVENT
+SHALL THE AUTHOR OR COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR
+OTHER LIABILITY ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR
+THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ";
 
 fn show_commands() {
@@ -215,6 +235,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
             print!("{HELP}");
             println!("\n{}", tunnel::CUSTOM_CONFIG_HELP);
         }
+        ("credits", []) => print!("{CREDITS}"),
         ("version" | "-V", []) => println!("onipa {}", env!("CARGO_PKG_VERSION")),
         ("commands", []) => show_commands(),
         ("key", rest) => return key(rest),

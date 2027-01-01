@@ -1,0 +1,53 @@
+Onipa Router Source-Available License (Verbatim Redistribution Only)
+Copyright (c) 2027 A B M Shahnewaz Rifat. All rights reserved.
+
+This software and its associated documentation files (the "Software") are
+made available under the following terms:
+
+1. GRANT OF PERMISSION
+   Permission is hereby granted, free of charge, to any person obtaining a
+   copy of the Software, to view, use, and redistribute verbatim, unmodified
+   copies of the Software in source or binary form, subject to the following
+   conditions:
+
+   (a) Attribution: This copyright notice, this license text, and all
+       author credits (including the output of `onipa --credits`) must
+       remain intact and unmodified in all copies of the Software.
+   (b) Verbatim Copies Only: Copies distributed to others must be complete
+       and identical to the original release published by the copyright
+       holder.
+
+2. RESTRICTIONS
+   You may NOT:
+   (a) Modify, adapt, translate, reverse-engineer (except as permitted by
+       applicable law), or create derivative works based on the Software
+       for redistribution.
+   (b) Redistribute modified versions of the Software, in whole or in part.
+   (c) Rebrand the Software, remove or alter its name, logo, copyright
+       notices, or author attribution, or present the Software as your own
+       product.
+   (d) Use the name "Onipa", its logos, or the author's name to endorse or
+       promote products derived from or related to the Software without
+       prior written permission from the copyright holder.
+
+   Any exception to these restrictions (including commercial licensing,
+   private modification agreements, or rebranding permissions) requires
+   prior written authorization from A B M Shahnewaz Rifat.
+
+3. RESERVATION OF RIGHTS
+   All rights not expressly granted under this License are reserved by
+   A B M Shahnewaz Rifat.
+
+4. DISCLAIMER OF WARRANTY
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND
+   NON-INFRINGEMENT. NO GUARANTEE IS MADE THAT THE SOFTWARE WILL BE
+   ERROR-FREE, SECURE, UNINTERRUPTED, OR SUITABLE FOR ANY PARTICULAR USE.
+
+5. LIMITATION OF LIABILITY
+   IN NO EVENT SHALL THE AUTHOR OR COPYRIGHT HOLDER BE LIABLE FOR ANY
+   CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+   TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE
+   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE, EVEN IF ADVISED
+   OF THE POSSIBILITY OF SUCH DAMAGES.
