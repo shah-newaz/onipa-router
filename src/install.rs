@@ -109,6 +109,106 @@ pub fn install(only_user: bool) -> Result<(), String> {
     Ok(())
 }
 
+fn read_version(program: &Path) -> Option<String> {
+    let output = Command::new(program).arg("--version").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
+fn update_target_folder(only_user: bool) -> Option<PathBuf> {
+    if only_user {
+        let user = user_folder();
+        return user.join(BIN_NAME).exists().then_some(user);
+    }
+    #[cfg(unix)]
+    {
+        let system = PathBuf::from(SYSTEM);
+        if system.join(BIN_NAME).exists() {
+            return Some(system);
+        }
+    }
+    let user = user_folder();
+    user.join(BIN_NAME).exists().then_some(user)
+}
+
+pub fn update(only_user: bool) -> Result<(), String> {
+    let source = std::env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .map_err(|e| format!("onipa cannot find itself: {e}"))?;
+    let Some(folder) = update_target_folder(only_user) else {
+        println!("onipa is not installed yet; installing it now.");
+        return install(only_user);
+    };
+    let target = folder.join(BIN_NAME);
+    if target.canonicalize().ok().as_ref() == Some(&source) {
+        return Err(format!(
+            "You ran the already-installed copy ({}). Download the new release binary and run: ./onipa --update",
+            target.display()
+        ));
+    }
+
+    let previous_version = read_version(&target);
+    let new_version = format!("onipa {}", env!("CARGO_PKG_VERSION"));
+    let was_running = service::is_running();
+    if was_running {
+        println!("Stopping the running onipa service before updating...");
+        service::stop()?;
+    }
+
+    #[cfg(unix)]
+    let updated = copy(&source, &folder).or_else(|e| {
+        if folder == Path::new(SYSTEM) && std::io::stdin().is_terminal() && copy_as_root(&source) {
+            Ok(())
+        } else if folder == Path::new(SYSTEM) {
+            Err(format!("Could not update {}: {e}. Re-run with sudo (e.g. sudo {} --update).", target.display(), source.display()))
+        } else {
+            Err(format!("{}: {e}", target.display()))
+        }
+    });
+    #[cfg(windows)]
+    let updated = copy(&source, &folder).map_err(|e| format!("{}: {e}", target.display()));
+
+    if let Err(err) = updated {
+        if was_running {
+            let _ = Command::new(&target).arg("--start").status();
+        }
+        return Err(err);
+    }
+
+    #[cfg(unix)]
+    {
+        let other = if folder == Path::new(SYSTEM) { user_folder() } else { PathBuf::from(SYSTEM) }.join(BIN_NAME);
+        if other.exists() {
+            println!("There is another copy at {}. Remove it, or your shell may run that one.", other.display());
+        }
+    }
+
+    match previous_version {
+        Some(old) => println!("Updated {} ({old} -> {new_version})", target.display()),
+        None => println!("Updated {} to {new_version}", target.display()),
+    }
+
+    if !is_on_path(&folder) {
+        println!("{}", path_help(&folder));
+    }
+
+    if was_running {
+        println!("Restarting the onipa service...");
+        let status = Command::new(&target)
+            .arg("--start")
+            .status()
+            .map_err(|e| format!("Updated, but could not restart {}: {e}", target.display()))?;
+        if !status.success() {
+            return Err("Updated, but failed to restart onipa. Run: onipa --start".into());
+        }
+    }
+
+    Ok(())
+}
+
 pub fn uninstall() -> Result<(), String> {
     if service::is_service_installed() {
         service::uninstall_service()?;

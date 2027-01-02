@@ -52,6 +52,8 @@ onipa: one address for your local models and coding agents
 
   onipa --install            install this program to /usr/local/bin
   onipa --install --user     install it to ~/.local/bin, without a password
+  onipa --update             replace the installed onipa with this downloaded binary
+  onipa --update --user      update the copy in ~/.local/bin, without a password
   onipa --install-service    start it whenever you log in
   onipa --uninstall-service  no longer do that
   onipa --uninstall          remove the program and the service, keep your settings
@@ -276,6 +278,8 @@ fn run(arguments: &[String]) -> Result<(), String> {
         ("config", []) => return install::edit_config(),
         ("install", []) => return install::install(false),
         ("install", ["user"]) => return install::install(true),
+        ("update", []) => return install::update(false),
+        ("update", ["user"]) => return install::update(true),
         ("uninstall", []) => return install::uninstall(),
         ("status", []) => return service::status(),
         ("stop", []) => return service::stop(),
