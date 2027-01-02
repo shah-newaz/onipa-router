@@ -254,6 +254,14 @@ impl Gateway {
         let on_agent = agents.active() != LOCAL;
         Reply::Text(match command {
             "commands" => replies::command_list(on_agent),
+            "system-status" => {
+                let mut sections = vec![backends.full_status().await];
+                let config = backends.config();
+                let provider = agents.active();
+                let model = backends.active_model_name().await;
+                sections.push(crate::service::status_summary(&config, &provider, &model));
+                sections.join("\n\n")
+            }
             "tunnel" => match argument {
                 Some(name) => match tunnel::start_named(name) {
                     Ok(state) => format!("Tunnel activated ({name}): {}", state.url),

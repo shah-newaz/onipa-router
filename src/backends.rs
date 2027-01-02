@@ -311,6 +311,10 @@ impl Backends {
         format!("Active model: {name}\nStatus: {state}")
     }
 
+    pub async fn active_model_name(&self) -> String {
+        self.state().await.0
+    }
+
     pub async fn full_status(&self) -> String {
         let (name, state) = self.state().await;
         let mut lines = vec![format!("Status: {state}")];

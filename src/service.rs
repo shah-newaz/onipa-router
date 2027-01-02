@@ -311,21 +311,48 @@ pub fn foreground() -> Result<(), String> {
     Ok(())
 }
 
+pub fn status_lines(config: &Config, state_label: &str, details: Option<(&str, &str)>) -> Vec<String> {
+    let mut lines = vec![format!("{}: {state_label}", config.name)];
+    if let Some((provider, model)) = details {
+        lines.push(addresses(config));
+        lines.push(format!("  Provider: {provider}"));
+        lines.push(format!("  Model:    {model}"));
+    }
+    if let Some(tunnel) = tunnel::active() {
+        lines.extend(tunnel::status_lines(&tunnel));
+    }
+    lines.push(format!(
+        "Starts when you log in: {}",
+        if manager::is_installed() { "yes" } else { "no (onipa --install-service)" }
+    ));
+    lines.push(format!(
+        "Models: {}",
+        if config.models.is_empty() {
+            "none yet, add one with onipa --add-local-model".into()
+        } else {
+            config.names().join(", ")
+        }
+    ));
+    lines.push(format!("Config: {}\nLogs:   {}", paths::config().display(), paths::logs().display()));
+    lines
+}
+
+pub fn status_summary(config: &Config, provider: &str, model: &str) -> String {
+    status_lines(config, "running", Some((provider, model))).join("\n")
+}
+
 pub fn status() -> Result<(), String> {
     let config = Config::load()?;
     let running = health(&config);
-    println!("{}: {}", config.name, if running.is_some() { "running" } else if is_running() { "starting" } else { "stopped" });
-    if let Some(status) = running {
-        println!("{}", addresses(&config));
-        println!("  Provider: {}", status["provider"].as_str().unwrap_or("unknown"));
-        println!("  Model:    {}", status["switching_to"].as_str().or(status["model"].as_str()).unwrap_or("none"));
+    let state_label = if running.is_some() { "running" } else if is_running() { "starting" } else { "stopped" };
+    let details = running.as_ref().map(|status| {
+        let provider = status["provider"].as_str().unwrap_or("unknown");
+        let model = status["switching_to"].as_str().or(status["model"].as_str()).unwrap_or("none");
+        (provider, model)
+    });
+    for line in status_lines(&config, state_label, details) {
+        println!("{line}");
     }
-    if let Some(tunnel) = tunnel::active() {
-        tunnel::print_status_lines(&tunnel);
-    }
-    println!("Starts when you log in: {}", if manager::is_installed() { "yes" } else { "no (onipa --install-service)" });
-    println!("Models: {}", if config.models.is_empty() { "none yet, add one with onipa --add-local-model".into() } else { config.names().join(", ") });
-    println!("Config: {}\nLogs:   {}", paths::config().display(), paths::logs().display());
     Ok(())
 }
 

@@ -1217,18 +1217,27 @@ fn activate_profile(profile: &SavedConfig) -> Result<State, String> {
     Ok(state)
 }
 
-pub fn print_status_lines(state: &State) {
+pub fn status_lines(state: &State) -> Vec<String> {
     let label = match state.profile.as_deref() {
         Some(name) => format!("{} ({name})", state.provider),
         None => state.provider.clone(),
     };
-    println!("Tunnel: active ({label})");
-    println!("  URL:         {}", state.url);
+    let mut lines = vec![
+        format!("Tunnel: active ({label})"),
+        format!("  URL:         {}", state.url),
+    ];
     if !state.allowed_ips.is_empty() {
-        println!("  Allowed IPs: {}", state.allowed_ips.join(", "));
+        lines.push(format!("  Allowed IPs: {}", state.allowed_ips.join(", ")));
     }
     if let Some(note) = &state.note {
-        println!("  Note:        {note}");
+        lines.push(format!("  Note:        {note}"));
+    }
+    lines
+}
+
+pub fn print_status_lines(state: &State) {
+    for line in status_lines(state) {
+        println!("{line}");
     }
 }
 

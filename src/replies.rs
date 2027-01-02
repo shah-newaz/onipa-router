@@ -13,7 +13,7 @@ pub enum Place {
 }
 use Place::{Agents, Everywhere};
 
-pub const COMMANDS: [(&str, &str, Place); 22] = [
+pub const COMMANDS: [(&str, &str, Place); 23] = [
     ("!commands", "Show this list", Everywhere),
     ("!tunnel <name>", "Activate a saved tunnel config", Everywhere),
     ("!stop-tunnel", "Stop/deactivate the active tunnel", Everywhere),
@@ -25,6 +25,7 @@ pub const COMMANDS: [(&str, &str, Place); 22] = [
     ("!model", "Show the active model and its status", Everywhere),
     ("!model <name>", "Switch to another model", Everywhere),
     ("!status", "Show what is running: the task, and for local also CPU, GPU, memory and temperatures", Everywhere),
+    ("!system-status", "Show local system metrics (CPU, GPU, memory, temperatures) plus service and tunnel details", Everywhere),
     ("!stop", "Stop the running task and keep the model or session", Everywhere),
     ("!start <folder> [flags]", "Start a session in a folder. The agent's own flags work, such as --yolo, \
       --dangerously-skip-permissions, --model, or -c to continue the latest one. --home <folder> uses another home of the agent", Agents),
@@ -40,7 +41,7 @@ pub const COMMANDS: [(&str, &str, Place); 22] = [
 ];
 
 static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\A!(commands|providers?|models?|status|stop-tunnel|stop|start|sessions|bind|detach|approve|deny|confirm|usage|shutdown|tunnel)(?:[ \t]+(\S.*))?\z")
+    Regex::new(r"(?i)\A!(commands|providers?|models?|system-status|status|stop-tunnel|stop|start|sessions|bind|detach|approve|deny|confirm|usage|shutdown|tunnel)(?:[ \t]+(\S.*))?\z")
         .expect("valid pattern")
 });
 static SEARCH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A(?:-s|--search|[—–]s)\s+(.+)\z").expect("valid pattern"));
@@ -349,6 +350,7 @@ mod tests {
         let parse = |t: &str| parse_command(t).map(|(n, a)| format!("{n}|{}", a.unwrap_or_default()));
         for (text, expected) in [
             (" !Stop \n", "stop|"), ("!providers", "provider|"), ("!model  a-b", "model|a-b"),
+            ("!system-status", "system-status|"),
             ("!models —s Gem ma", "models|Gem ma"), ("!start ~/a b --yolo", "start|~/a b --yolo"), ("!bind 2", "bind|2"),
             ("!provider claude —home ~/a b", "provider|claude —home ~/a b"),
         ] {
@@ -358,7 +360,7 @@ mod tests {
             assert_eq!(parse(text), None, "{text}");
         }
         assert!(only_for_agents("bind") && only_for_agents("usage"));
-        assert!(!only_for_agents("shutdown") && !only_for_agents("model"));
+        assert!(!only_for_agents("shutdown") && !only_for_agents("model") && !only_for_agents("system-status"));
     }
 
     #[test]
