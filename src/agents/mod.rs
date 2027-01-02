@@ -58,6 +58,9 @@ struct State {
     /// The home chosen with --home, if it is not the one from config.yml.
     #[serde(default)]
     home: Option<String>,
+    /// The last selected model, persisted across restarts.
+    #[serde(default)]
+    model: Option<String>,
     /// By slot.
     #[serde(default)]
     bound: BTreeMap<String, Bound>,
@@ -305,9 +308,13 @@ impl Agents {
     }
 
     pub fn current_model(&self) -> Option<String> {
-        let saved = self.saved()?;
-        let session = lock(&self.open).get(&(self.slot(), saved.id)).cloned()?;
-        session.core().model()
+        if let Some(saved) = self.saved()
+            && let Some(session) = lock(&self.open).get(&(self.slot(), saved.id)).cloned()
+            && let Some(model) = session.core().model()
+        {
+            return Some(model);
+        }
+        lock(&self.state).model.clone()
     }
 
     pub fn record_metrics(&self, input_tokens: u64, output_tokens: u64, duration_secs: f64, estimated: bool) {
@@ -681,7 +688,9 @@ impl Agents {
             return Ok(format!("Active model: {}\nStatus: {}", core.model().unwrap_or("default".into()), status(core)));
         };
         session.set_model(name).await?;
-        Ok(format!("Model switched to {}.", core.model().unwrap_or_else(|| name.into())))
+        let actual = core.model().unwrap_or_else(|| name.into());
+        let _ = self.change_state(|s| s.model = Some(actual.clone()));
+        Ok(format!("Model switched to {actual}."))
     }
 
     async fn models(&self, wanted: Option<&str>) -> Result<String> {

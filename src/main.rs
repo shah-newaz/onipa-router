@@ -27,6 +27,10 @@ onipa: one address for your local models and coding agents
   onipa --restart            stop and start
   onipa --status             show whether it runs, its addresses, tunnel and active model
   onipa --performance        show current session token input/output and tok/s
+  onipa --provider [name]    show or set and persist the active provider
+  onipa --model [name]       show or set and persist the active model
+  onipa --provider <p> --model <m>
+                             activate and persist both provider and model
   onipa --foreground         show its live output; Ctrl+C returns it to the background
 
   onipa --dangerously-expose-tunnel
@@ -226,7 +230,71 @@ fn parse_tunnel_flags(arguments: &[String]) -> Result<ParsedTunnelFlags, String>
     Ok(ParsedTunnelFlags { expose, list, options, rest })
 }
 
+fn parse_provider_model_flags(arguments: &[String]) -> Option<Result<(Option<String>, Option<String>, bool, bool), String>> {
+    let mut has_provider = false;
+    let mut has_model = false;
+    let mut provider: Option<String> = None;
+    let mut model: Option<String> = None;
+    let mut i = 0;
+    while i < arguments.len() {
+        let arg = arguments[i].as_str();
+        let stripped = arg.strip_prefix("--").unwrap_or(arg);
+        if stripped == "provider" {
+            has_provider = true;
+            if let Some(next) = arguments.get(i + 1)
+                && !next.starts_with("--")
+            {
+                provider = Some(next.clone());
+                i += 2;
+            } else {
+                i += 1;
+            }
+        } else if let Some(val) = stripped.strip_prefix("provider=") {
+            has_provider = true;
+            if val.trim().is_empty() {
+                return Some(Err("Missing value for --provider.".into()));
+            }
+            provider = Some(val.trim().to_string());
+            i += 1;
+        } else if stripped == "model" {
+            has_model = true;
+            if let Some(next) = arguments.get(i + 1)
+                && !next.starts_with("--")
+            {
+                model = Some(next.clone());
+                i += 2;
+            } else {
+                i += 1;
+            }
+        } else if let Some(val) = stripped.strip_prefix("model=") {
+            has_model = true;
+            if val.trim().is_empty() {
+                return Some(Err("Missing value for --model.".into()));
+            }
+            model = Some(val.trim().to_string());
+            i += 1;
+        } else {
+            return None;
+        }
+    }
+    if !has_provider && !has_model {
+        return None;
+    }
+    let show_provider = has_provider && provider.is_none();
+    let show_model = has_model && model.is_none();
+    Some(Ok((provider, model, show_provider, show_model)))
+}
+
 fn run(arguments: &[String]) -> Result<(), String> {
+    if let Some(parsed) = parse_provider_model_flags(arguments) {
+        let (provider, model, show_provider, show_model) = parsed?;
+        return service::select_provider_and_model(
+            provider.as_deref(),
+            model.as_deref(),
+            show_provider,
+            show_model,
+        );
+    }
     let parsed = parse_tunnel_flags(arguments)?;
     let (expose_tunnel, list_tunnels, tunnel_opts, remaining) =
         (parsed.expose, parsed.list, parsed.options, parsed.rest);

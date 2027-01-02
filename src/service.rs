@@ -229,6 +229,138 @@ pub fn performance() -> Result<(), String> {
     Ok(())
 }
 
+fn post_command(config: &Config, command: &str) -> Option<String> {
+    let mut stream = TcpStream::connect((own_address(config), config.port)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(30))).ok()?;
+    let key = access::api_key().unwrap_or_default();
+    let payload = serde_json::json!({
+        "model": config.name,
+        "stream": false,
+        "messages": [{"role": "user", "content": command}]
+    })
+    .to_string();
+    write!(
+        stream,
+        "POST /v1/chat/completions HTTP/1.0\r\nHost: onipa\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-api-key: {key}\r\n\r\n{payload}",
+        payload.len()
+    )
+    .ok()?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).ok()?;
+    let body: Value = serde_json::from_str(answer.split_once("\r\n\r\n")?.1).ok()?;
+    body["choices"][0]["message"]["content"]
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| body["error"]["message"].as_str().map(str::to_string))
+}
+
+fn load_provider_state() -> Value {
+    let path = paths::state().join("provider.json");
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({"provider": "local"}))
+}
+
+fn save_provider_state(state: &Value) -> Result<(), String> {
+    fs::create_dir_all(paths::state()).map_err(|e| format!("{}: {e}", paths::state().display()))?;
+    let path = paths::state().join("provider.json");
+    let tmp = paths::state().join("provider.tmp");
+    let text = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
+    fs::write(&tmp, text)
+        .and_then(|()| fs::rename(&tmp, &path))
+        .map_err(|e| format!("Could not save {}: {e}", path.display()))
+}
+
+fn normalize_provider_name(name: &str) -> String {
+    match name.trim().to_lowercase().as_str() {
+        "claude-code" => "claude".into(),
+        "antigravity" => "agy".into(),
+        other => other.to_string(),
+    }
+}
+
+pub fn select_provider_and_model(
+    provider: Option<&str>,
+    model: Option<&str>,
+    show_provider: bool,
+    show_model: bool,
+) -> Result<(), String> {
+    let config = Config::load()?;
+    let running = health(&config).is_some();
+
+    if let Some(raw_provider) = provider {
+        let name = normalize_provider_name(raw_provider);
+        if name != "local" && !config.agents.contains_key(&name) {
+            let mut known = vec!["local"];
+            known.extend(config.agents.keys().map(String::as_str));
+            return Err(format!("Unknown provider `{raw_provider}`. Available: {}", known.join(", ")));
+        }
+        if running {
+            if let Some(reply) = post_command(&config, &format!("!provider {name}")) {
+                println!("{}", reply.split("\n\n---\n").next().unwrap_or(&reply));
+            }
+        }
+        let mut state = load_provider_state();
+        state["provider"] = name.clone().into();
+        if model.is_none() {
+            // Leave existing model cleared only when switching provider alone via CLI
+            if let Some(obj) = state.as_object_mut() {
+                obj.remove("model");
+            }
+        }
+        save_provider_state(&state)?;
+        if !running {
+            println!("Saved provider: {name} (takes effect on next onipa --start).");
+        }
+    } else if show_provider {
+        if running && let Some(reply) = post_command(&config, "!provider") {
+            println!("{}", reply.split("\n\n---\n").next().unwrap_or(&reply));
+        } else {
+            let state = load_provider_state();
+            let active = state["provider"].as_str().unwrap_or("local");
+            let mut known = vec!["local"];
+            known.extend(config.agents.keys().map(String::as_str));
+            println!("Providers:");
+            for p in known {
+                let mark = if p == active { " (active)" } else { "" };
+                println!("- `{p}`{mark}");
+            }
+        }
+    }
+
+    if let Some(model_name) = model {
+        let trimmed = model_name.trim();
+        if trimmed.is_empty() {
+            return Err("Model name cannot be empty.".into());
+        }
+        let mut state = load_provider_state();
+        state["model"] = trimmed.into();
+        save_provider_state(&state)?;
+        if running {
+            if let Some(reply) = post_command(&config, &format!("!model {trimmed}")) {
+                println!("{}", reply.split("\n\n---\n").next().unwrap_or(&reply));
+            }
+        } else {
+            println!("Saved model: {trimmed} (takes effect on next onipa --start).");
+        }
+    } else if show_model {
+        if running && let Some(reply) = post_command(&config, "!model") {
+            println!("{}", reply.split("\n\n---\n").next().unwrap_or(&reply));
+        } else {
+            let state = load_provider_state();
+            let active = state["model"].as_str().unwrap_or("default");
+            println!("Saved model: {active}");
+            if !config.models.is_empty() {
+                println!("Local models: {}", config.names().join(", "));
+            }
+        }
+    }
+
+    Ok(())
+}
+
 pub fn start() -> Result<(), String> {
     let config = Config::load()?;
     if is_running() {
