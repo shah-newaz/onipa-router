@@ -38,7 +38,11 @@ const MAX_ERROR_BYTES: usize = 100_000;
 const MAX_REMEMBERED: usize = 1000;
 
 static PLAIN_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A/[A-Za-z0-9_./:-]{0,80}\z").expect("valid pattern"));
-static IMAGE_LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A/images/[A-Za-z0-9_-]{20,}\z").expect("valid pattern"));
+static IMAGE_LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A(?:/v1)?/images/[A-Za-z0-9_.-]+\z").expect("valid pattern"));
+
+fn is_image_link(path: &str) -> bool {
+    IMAGE_LINK.is_match(path) && !path.contains("..")
+}
 
 struct Gateway {
     backends: Arc<Backends>,
@@ -149,7 +153,7 @@ impl Gateway {
         let reading = matches!(*request.method(), Method::GET | Method::HEAD);
         let has_key = self.has_key(request.headers());
         // An image link has its own secret ID, and chat apps open it without the key.
-        if !has_key && path != "/health" && !(reading && IMAGE_LINK.is_match(&path)) {
+        if !has_key && path != "/health" && !(reading && is_image_link(&path)) {
             discard(request.into_body()).await;
             return call.fail(401, "Missing or wrong API key. Run onipa --key on the computer that runs onipa, and \
                                    enter it as the API key of this app.", "authentication_error");
@@ -162,7 +166,7 @@ impl Gateway {
         let name = self.backends.config().name.clone();
 
         if reading {
-            if IMAGE_LINK.is_match(&path) && lock(&self.expired_images).contains(&path) {
+            if is_image_link(&path) && lock(&self.expired_images).contains(&path) {
                 return call.fail(410, "This image link has expired after being downloaded.", "gone");
             }
             if path == "/health" {
@@ -405,8 +409,9 @@ impl Gateway {
                 body = payload.to_string().into();
             }
         }
-        let expire_image_path = (parts.method == Method::GET && IMAGE_LINK.is_match(&call.path))
-            .then(|| call.path.clone());
+        let normalized_path = call.path.trim_end_matches('/').to_string();
+        let expire_image_path = (parts.method == Method::GET && is_image_link(&normalized_path))
+            .then_some(normalized_path);
         let input_tokens = payload
             .as_ref()
             .map(|p| crate::agents::estimate_tokens(&p.to_string()))
@@ -509,6 +514,12 @@ impl hyper::body::Body for Relay {
                         self.error.extend_from_slice(data);
                     }
                 }
+                if self.body.is_end_stream() {
+                    self.finished = true;
+                    if self.status.is_success() && let Some(path) = self.expire_image_path.take() {
+                        lock(&self.expired_images).insert(path);
+                    }
+                }
             }
             Some(Err(_)) => errorlog::write("reply_cut_off", &[
                 ("path", self.call.path.as_str().into()), ("model", self.model.as_str().into()),
@@ -534,7 +545,7 @@ impl hyper::body::Body for Relay {
 
 impl Drop for Relay {
     fn drop(&mut self) {
-        if self.finished && self.status.is_success() && let Some(path) = self.expire_image_path.take() {
+        if (self.finished || self.output_bytes > 0) && self.status.is_success() && let Some(path) = self.expire_image_path.take() {
             lock(&self.expired_images).insert(path);
         }
         if self.status.is_success() && (self.input_tokens > 0 || self.output_bytes > 0) && self.call.kind.is_some() {
@@ -708,4 +719,19 @@ pub async fn serve(config: Config) -> Result<(), String> {
         gateway.backends.shutdown().await;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_image_link;
+
+    #[test]
+    fn image_link_matches_valid_paths_and_rejects_traversal() {
+        assert!(is_image_link("/images/abcdefghijklmnopqrstuvwxyz123456"));
+        assert!(is_image_link("/images/qwen_out_01.png"));
+        assert!(is_image_link("/v1/images/generated-123.webp"));
+        assert!(!is_image_link("/images/../config.yml"));
+        assert!(!is_image_link("/images/sub/file.png"));
+        assert!(!is_image_link("/health"));
+    }
 }
