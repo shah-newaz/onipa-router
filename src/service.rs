@@ -186,15 +186,47 @@ fn addresses(config: &Config) -> String {
 }
 
 /// What the gateway says about itself, if it answers.
-fn health(config: &Config) -> Option<Value> {
+fn query_json(config: &Config, path: &str) -> Option<Value> {
     let mut stream = TcpStream::connect((own_address(config), config.port)).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     let key = access::api_key().unwrap_or_default();
-    write!(stream, "GET /health HTTP/1.0\r\nHost: onipa\r\nx-api-key: {key}\r\n\r\n").ok()?;
+    write!(stream, "GET {path} HTTP/1.0\r\nHost: onipa\r\nx-api-key: {key}\r\n\r\n").ok()?;
     let mut answer = String::new();
     stream.read_to_string(&mut answer).ok()?;
-    let status: Value = serde_json::from_str(answer.split_once("\r\n\r\n")?.1).ok()?;
+    serde_json::from_str(answer.split_once("\r\n\r\n")?.1).ok()
+}
+
+fn health(config: &Config) -> Option<Value> {
+    let status = query_json(config, "/health")?;
     status.get("gateway").is_some().then_some(status)
+}
+
+pub fn format_performance(stats: &Value) -> String {
+    let provider = stats["provider"].as_str().unwrap_or("unknown");
+    let session = stats["session"].as_str().unwrap_or("none");
+    let dir = stats["dir"].as_str().unwrap_or("-");
+    let model = stats["model"].as_str().unwrap_or("default");
+    let input_tokens = stats["input_tokens"].as_u64().unwrap_or(0);
+    let output_tokens = stats["output_tokens"].as_u64().unwrap_or(0);
+    let total_tokens = stats["total_tokens"].as_u64().unwrap_or(input_tokens + output_tokens);
+    let elapsed_secs = stats["elapsed_secs"].as_f64().unwrap_or(0.0);
+    let tps = stats["tokens_per_second"].as_f64().unwrap_or(0.0);
+    let requests = stats["requests"].as_u64().unwrap_or(0);
+    let prefix = if stats["estimated"].as_bool().unwrap_or(true) && total_tokens > 0 { "~" } else { "" };
+    format!(
+        "Session performance\n  Provider:       {provider}\n  Session:        {session}\n  Dir:            {dir}\n  Model:          {model}\n  Requests:       {requests}\n  Input tokens:   {prefix}{input_tokens}\n  Output tokens:  {prefix}{output_tokens}\n  Total tokens:   {prefix}{total_tokens}\n  Response time:  {elapsed_secs:.2} s\n  Throughput:     {tps:.1} tok/s"
+    )
+}
+
+pub fn performance() -> Result<(), String> {
+    let config = Config::load()?;
+    let stats = query_json(&config, "/performance")
+        .ok_or_else(|| "onipa is not running or could not report performance. Start it with: onipa --start".to_string())?;
+    if let Some(msg) = stats["error"]["message"].as_str() {
+        return Err(msg.to_string());
+    }
+    println!("{}", format_performance(&stats));
+    Ok(())
 }
 
 pub fn start() -> Result<(), String> {
@@ -206,6 +238,7 @@ pub fn start() -> Result<(), String> {
     if health(&config).is_some() {
         return Err(format!("Port {} is already used by a gateway that was started another way. Stop it first.", config.port));
     }
+    fs::create_dir_all(paths::logs()).map_err(|e| format!("{}: {e}", paths::logs().display()))?;
     let offset = log_file().metadata().map_or(0, |m| m.len());
     if manager::is_installed() {
         manager::start()?;
@@ -255,6 +288,17 @@ pub fn stop() -> Result<(), String> {
 
 /// Stop the supervisor and the gateway, and wait until both are gone.
 fn end() -> Result<(), String> {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if manager::is_installed() {
+        let _ = manager::stop();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline {
+            if !is_running() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
     let text = fs::read_to_string(pid_file()).unwrap_or_default();
     let is_ours = |pid: &i32| {
         let command = process::describe(*pid, "command");
@@ -472,7 +516,7 @@ mod manager {
         let variable = paths::custom_home()
             .map(|home| format!("Environment={}\n", quote(&format!("ONIPA_HOME={}", home.display())))).unwrap_or_default();
         write(format!("[Unit]\nDescription=Onipa, one address for local models and coding agents\n\n\
-                       [Service]\nExecStart={} supervise\n{variable}Restart=on-failure\nRestartSec=5\n\
+                       [Service]\nExecStart={} supervise\n{variable}Restart=always\nRestartSec=5\n\
                        KillMode=mixed\nTimeoutStopSec=60\n\n[Install]\nWantedBy=default.target\n",
                       quote(&program.to_string_lossy())))?;
         run("systemctl", &["--user", "daemon-reload"])?;
@@ -486,6 +530,11 @@ mod manager {
     #[cfg(all(unix, not(target_os = "macos")))]
     pub fn start() -> Result<(), String> {
         run("systemctl", &["--user", "start", &format!("{}.service", name())])
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub fn stop() -> Result<(), String> {
+        run("systemctl", &["--user", "stop", &format!("{}.service", name())])
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]

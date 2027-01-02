@@ -152,8 +152,9 @@ pub fn update(only_user: bool) -> Result<(), String> {
 
     let previous_version = read_version(&target);
     let new_version = format!("onipa {}", env!("CARGO_PKG_VERSION"));
+    let inside_onipa = std::env::var_os("ONIPA_LOCK").is_some_and(|v| !v.is_empty());
     let was_running = service::is_running();
-    if was_running {
+    if was_running && !inside_onipa {
         println!("Stopping the running onipa service before updating...");
         service::stop()?;
     }
@@ -172,7 +173,7 @@ pub fn update(only_user: bool) -> Result<(), String> {
     let updated = copy(&source, &folder).map_err(|e| format!("{}: {e}", target.display()));
 
     if let Err(err) = updated {
-        if was_running {
+        if was_running && !inside_onipa {
             let _ = Command::new(&target).arg("--start").status();
         }
         return Err(err);
@@ -195,7 +196,9 @@ pub fn update(only_user: bool) -> Result<(), String> {
         println!("{}", path_help(&folder));
     }
 
-    if was_running {
+    if was_running && inside_onipa {
+        println!("Running inside an onipa-managed session; left the active service running. Run `onipa --restart` from an external terminal to load the new binary.");
+    } else if was_running {
         println!("Restarting the onipa service...");
         let status = Command::new(&target)
             .arg("--start")

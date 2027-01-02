@@ -16,12 +16,12 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use regex::Regex;
 use serde_json::{Value, json};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio_util::sync::WaitForCancellationFutureOwned;
 
@@ -44,6 +44,7 @@ struct Gateway {
     backends: Arc<Backends>,
     agents: Arc<Agents>,
     previous: Mutex<PreviousIds>,
+    expired_images: Arc<Mutex<HashSet<String>>>,
 }
 
 /// Previous turn of the chat, for each !command reply a client may continue from.
@@ -161,6 +162,9 @@ impl Gateway {
         let name = self.backends.config().name.clone();
 
         if reading {
+            if IMAGE_LINK.is_match(&path) && lock(&self.expired_images).contains(&path) {
+                return call.fail(410, "This image link has expired after being downloaded.", "gone");
+            }
             if path == "/health" {
                 let mut status = json!({"status": "ok", "gateway": name});
                 if has_key {
@@ -169,6 +173,10 @@ impl Gateway {
                     status["switching_to"] = self.backends.switching().into();
                 }
                 return call.json(StatusCode::OK, &status);
+            }
+            if path == "/performance" {
+                let local_model = self.backends.current().await.map(|m| m.name);
+                return call.json(StatusCode::OK, &self.agents.performance_json(local_model.as_deref()));
             }
             if path == "/v1/models" {
                 let entry = self.model_entry(&name).await;
@@ -245,8 +253,10 @@ impl Gateway {
         println!("{}", format!("[COMMAND] !{command} {}", known.unwrap_or("")).trim_end());
         let gateway = self.clone();
         let agents = self.agents.clone();
+        let local_model = self.backends.current().await.map(|m| m.name);
+        let input_text = format!("!{command} {}", argument.as_deref().unwrap_or("")).trim().to_string();
         let work = async move { gateway.execute(&command, argument.as_deref()).await };
-        self.send_reply(call, kind, payload, produce(work, move || agents.footer())).await
+        self.send_reply(call, kind, payload, produce(work, agents, input_text, local_model)).await
     }
 
     async fn execute(&self, command: &str, argument: Option<&str>) -> Reply {
@@ -261,6 +271,11 @@ impl Gateway {
                 let model = backends.active_model_name().await;
                 sections.push(crate::service::status_summary(&config, &provider, &model));
                 sections.join("\n\n")
+            }
+            "performance" => {
+                let local_model = backends.current().await.map(|m| m.name);
+                let stats = agents.performance_json(local_model.as_deref());
+                crate::service::format_performance(&stats)
             }
             "tunnel" => match argument {
                 Some(name) => match tunnel::start_named(name) {
@@ -318,8 +333,9 @@ impl Gateway {
             return call.fail(400, &format!("There is no new user message for {name}."), "invalid_request_error");
         }
         let agents = self.agents.clone();
+        let input_text = text.clone();
         let work = async move { agents.prompt(&text, &images).await.unwrap_or_else(Reply::Text) };
-        self.send_reply(call, kind, &payload, produce(work, String::new)).await
+        self.send_reply(call, kind, &payload, produce(work, self.agents.clone(), input_text, None)).await
     }
 
     /// Send text pieces in the caller's format.
@@ -389,6 +405,13 @@ impl Gateway {
                 body = payload.to_string().into();
             }
         }
+        let expire_image_path = (parts.method == Method::GET && IMAGE_LINK.is_match(&call.path))
+            .then(|| call.path.clone());
+        let input_tokens = payload
+            .as_ref()
+            .map(|p| crate::agents::estimate_tokens(&p.to_string()))
+            .unwrap_or(0);
+        let started = Instant::now();
         let running = backends.track(&call.path);
         let abort = running.abort.clone();
         let sent = tokio::select! {
@@ -406,8 +429,22 @@ impl Gateway {
         }
         call.log(head.status);
         let mut response = Response::new(Relay {
-            body, abort: Box::pin(abort.cancelled_owned()), status: head.status, error: Vec::new(), payload, call,
-            model: model.name, _running: running, _connection: connection,
+            body,
+            abort: Box::pin(abort.cancelled_owned()),
+            status: head.status,
+            error: Vec::new(),
+            payload,
+            call,
+            model: model.name,
+            agents: self.agents.clone(),
+            expired_images: self.expired_images.clone(),
+            expire_image_path,
+            started,
+            input_tokens,
+            output_bytes: 0,
+            finished: false,
+            _running: running,
+            _connection: connection,
         }.boxed_unsync());
         *response.status_mut() = head.status;
         *response.headers_mut() = head.headers;
@@ -443,6 +480,13 @@ struct Relay {
     payload: Option<Value>,
     call: Call,
     model: String,
+    agents: Arc<Agents>,
+    expired_images: Arc<Mutex<HashSet<String>>>,
+    expire_image_path: Option<String>,
+    started: Instant,
+    input_tokens: u64,
+    output_bytes: u64,
+    finished: bool,
     _running: Running,
     _connection: client::Connection,
 }
@@ -458,15 +502,23 @@ impl hyper::body::Body for Relay {
         }
         let frame = std::task::ready!(Pin::new(&mut self.body).poll_frame(context));
         match &frame {
-            Some(Ok(frame)) if self.status.as_u16() >= 400 && self.error.len() < MAX_ERROR_BYTES => {
+            Some(Ok(frame)) => {
                 if let Some(data) = frame.data_ref() {
-                    self.error.extend_from_slice(data);
+                    self.output_bytes = self.output_bytes.saturating_add(data.len() as u64);
+                    if self.status.as_u16() >= 400 && self.error.len() < MAX_ERROR_BYTES {
+                        self.error.extend_from_slice(data);
+                    }
                 }
             }
             Some(Err(_)) => errorlog::write("reply_cut_off", &[
                 ("path", self.call.path.as_str().into()), ("model", self.model.as_str().into()),
             ]),
-            _ => {}
+            None => {
+                self.finished = true;
+                if self.status.is_success() && let Some(path) = self.expire_image_path.take() {
+                    lock(&self.expired_images).insert(path);
+                }
+            }
         }
         Poll::Ready(frame.map(|f| f.map_err(Into::into)))
     }
@@ -482,6 +534,13 @@ impl hyper::body::Body for Relay {
 
 impl Drop for Relay {
     fn drop(&mut self) {
+        if self.finished && self.status.is_success() && let Some(path) = self.expire_image_path.take() {
+            lock(&self.expired_images).insert(path);
+        }
+        if self.status.is_success() && (self.input_tokens > 0 || self.output_bytes > 0) && self.call.kind.is_some() {
+            let output_tokens = if self.output_bytes == 0 { 0 } else { (self.output_bytes + 3) / 4 };
+            self.agents.record_metrics(self.input_tokens, output_tokens, self.started.elapsed().as_secs_f64(), true);
+        }
         if self.status.as_u16() >= 400 {
             // Without a parsed request there is nothing to check the message against.
             let message = errorlog::server_message(&self.error).zip(self.payload.as_ref());
@@ -491,8 +550,15 @@ impl Drop for Relay {
 }
 
 /// Runs the work in its own task, so that a client that times out cannot interrupt it.
-fn produce(work: impl Future<Output = Reply> + Send + 'static, footer: impl FnOnce() -> String + Send + 'static) -> Pieces {
+fn produce(
+    work: impl Future<Output = Reply> + Send + 'static,
+    agents: Arc<Agents>,
+    input_text: String,
+    model_override: Option<String>,
+) -> Pieces {
     let (sender, pieces) = mpsc::channel(16);
+    let started = Instant::now();
+    let input_tokens = crate::agents::estimate_tokens(&input_text);
     let mut work = tokio::spawn(work);
     tokio::spawn(async move {
         let reply = loop {
@@ -501,11 +567,42 @@ fn produce(work: impl Future<Output = Reply> + Send + 'static, footer: impl FnOn
                 () = tokio::time::sleep(KEEPALIVE) => if sender.send(None).await.is_err() { return },
             }
         };
-        match reply.unwrap_or_else(|_| Reply::Text("Onipa hit an internal error, see errors.log.".into())) {
-            Reply::Text(text) => drop(sender.send(Some(text)).await),
-            Reply::Follow(follow) => follow.stream(&sender, KEEPALIVE).await,
-        }
-        let footer = footer();
+        let output_chars = match reply.unwrap_or_else(|_| Reply::Text("Onipa hit an internal error, see errors.log.".into())) {
+            Reply::Text(text) => {
+                let chars = text.chars().count() as u64;
+                let _ = sender.send(Some(text)).await;
+                chars
+            }
+            Reply::Follow(follow) => {
+                let (tap_tx, mut tap_rx) = mpsc::channel::<Option<String>>(16);
+                let forward_tx = sender.clone();
+                let forwarder = tokio::spawn(async move {
+                    let mut chars = 0u64;
+                    while let Some(item) = tap_rx.recv().await {
+                        if let Some(ref s) = item {
+                            chars = chars.saturating_add(s.chars().count() as u64);
+                        }
+                        if forward_tx.send(item).await.is_err() {
+                            break;
+                        }
+                    }
+                    chars
+                });
+                follow.stream(&tap_tx, KEEPALIVE).await;
+                drop(tap_tx);
+                forwarder.await.unwrap_or(0)
+            }
+        };
+        let duration_secs = started.elapsed().as_secs_f64();
+        let output_tokens = if output_chars == 0 { 0 } else { (output_chars + 3) / 4 };
+        agents.record_metrics(input_tokens, output_tokens, duration_secs, true);
+        let footer = agents.footer_with_metrics(
+            model_override.as_deref(),
+            input_tokens,
+            output_tokens,
+            duration_secs,
+            true,
+        );
         if !footer.is_empty() {
             let _ = sender.send(Some(footer)).await;
         }
@@ -551,7 +648,12 @@ pub async fn serve(config: Config) -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(&address).await
         .map_err(|e| format!("Cannot open {}:{}: {e}", address.0, address.1))?;
     let agents = Arc::new(Agents::new(&config));
-    let gateway = Arc::new(Gateway { backends: Arc::new(Backends::new(config)), agents, previous: Mutex::default() });
+    let gateway = Arc::new(Gateway {
+        backends: Arc::new(Backends::new(config)),
+        agents,
+        previous: Mutex::default(),
+        expired_images: Arc::new(Mutex::default()),
+    });
     let config = gateway.backends.config();
     println!("{} gateway: http://{}:{}/v1", config.name, config.host, config.port);
     println!("Models:  {}", config.names().join(", "));

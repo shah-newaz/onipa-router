@@ -26,6 +26,7 @@ onipa: one address for your local models and coding agents
   onipa --stop               stop it, and the model, agents and tunnel it started
   onipa --restart            stop and start
   onipa --status             show whether it runs, its addresses, tunnel and active model
+  onipa --performance        show current session token input/output and tok/s
   onipa --foreground         show its live output; Ctrl+C returns it to the background
 
   onipa --dangerously-expose-tunnel
@@ -282,6 +283,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
         ("update", ["user"]) => return install::update(true),
         ("uninstall", []) => return install::uninstall(),
         ("status", []) => return service::status(),
+        ("performance", []) => return service::performance(),
         ("stop", []) => return service::stop(),
         ("start" | "restart" | "foreground" | "install-service", rest) => {
             let custom_port = if rest.is_empty() {

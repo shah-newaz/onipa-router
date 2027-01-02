@@ -13,7 +13,7 @@ pub enum Place {
 }
 use Place::{Agents, Everywhere};
 
-pub const COMMANDS: [(&str, &str, Place); 23] = [
+pub const COMMANDS: [(&str, &str, Place); 24] = [
     ("!commands", "Show this list", Everywhere),
     ("!tunnel <name>", "Activate a saved tunnel config", Everywhere),
     ("!stop-tunnel", "Stop/deactivate the active tunnel", Everywhere),
@@ -26,6 +26,7 @@ pub const COMMANDS: [(&str, &str, Place); 23] = [
     ("!model <name>", "Switch to another model", Everywhere),
     ("!status", "Show what is running: the task, and for local also CPU, GPU, memory and temperatures", Everywhere),
     ("!system-status", "Show local system metrics (CPU, GPU, memory, temperatures) plus service and tunnel details", Everywhere),
+    ("!performance", "Show current session token input/output and tok/s", Everywhere),
     ("!stop", "Stop the running task and keep the model or session", Everywhere),
     ("!start <folder> [flags]", "Start a session in a folder. The agent's own flags work, such as --yolo, \
       --dangerously-skip-permissions, --model, or -c to continue the latest one. --home <folder> uses another home of the agent", Agents),
@@ -41,7 +42,7 @@ pub const COMMANDS: [(&str, &str, Place); 23] = [
 ];
 
 static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\A!(commands|providers?|models?|system-status|status|stop-tunnel|stop|start|sessions|bind|detach|approve|deny|confirm|usage|shutdown|tunnel)(?:[ \t]+(\S.*))?\z")
+    Regex::new(r"(?i)\A!(commands|providers?|models?|system-status|performance|status|stop-tunnel|stop|start|sessions|bind|detach|approve|deny|confirm|usage|shutdown|tunnel)(?:[ \t]+(\S.*))?\z")
         .expect("valid pattern")
 });
 static SEARCH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A(?:-s|--search|[—–]s)\s+(.+)\z").expect("valid pattern"));
@@ -351,6 +352,7 @@ mod tests {
         for (text, expected) in [
             (" !Stop \n", "stop|"), ("!providers", "provider|"), ("!model  a-b", "model|a-b"),
             ("!system-status", "system-status|"),
+            ("!performance", "performance|"),
             ("!models —s Gem ma", "models|Gem ma"), ("!start ~/a b --yolo", "start|~/a b --yolo"), ("!bind 2", "bind|2"),
             ("!provider claude —home ~/a b", "provider|claude —home ~/a b"),
         ] {

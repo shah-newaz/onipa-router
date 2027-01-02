@@ -11,6 +11,7 @@ use crate::replies::Image;
 use crate::{errorlog, paths};
 use base::*;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -90,6 +91,40 @@ impl State {
     }
 }
 
+#[derive(Clone, Default)]
+pub struct PerformanceStats {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub elapsed_secs: f64,
+    pub requests: u64,
+    pub estimated: bool,
+}
+
+impl PerformanceStats {
+    pub fn record(&mut self, input_tokens: u64, output_tokens: u64, duration_secs: f64, estimated: bool) {
+        self.input_tokens = self.input_tokens.saturating_add(input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(output_tokens);
+        self.elapsed_secs += duration_secs.max(0.0);
+        self.requests = self.requests.saturating_add(1);
+        if estimated {
+            self.estimated = true;
+        }
+    }
+
+    pub fn tokens_per_second(&self) -> f64 {
+        if self.elapsed_secs > 0.001 && self.output_tokens > 0 {
+            self.output_tokens as f64 / self.elapsed_secs
+        } else {
+            0.0
+        }
+    }
+}
+
+pub fn estimate_tokens(text: &str) -> u64 {
+    let chars = text.chars().count() as u64;
+    if chars == 0 { 0 } else { (chars + 3) / 4 }
+}
+
 pub struct Agents {
     config: Config,
     /// By slot, made when first used.
@@ -98,6 +133,7 @@ pub struct Agents {
     open: Mutex<HashMap<(String, String), Arc<dyn Session>>>,
     /// Commands run one after the other.
     memory: tokio::sync::Mutex<Memory>,
+    stats: Mutex<PerformanceStats>,
 }
 
 fn short_id(id: &str) -> String {
@@ -156,7 +192,14 @@ impl Agents {
         if !config.agents.contains_key(&state.provider) {
             (state.provider, state.home) = (LOCAL.into(), None);
         }
-        Self { config: config.clone(), providers: Mutex::default(), state: Mutex::new(state), open: Mutex::default(), memory: Default::default() }
+        Self {
+            config: config.clone(),
+            providers: Mutex::default(),
+            state: Mutex::new(state),
+            open: Mutex::default(),
+            memory: Default::default(),
+            stats: Mutex::default(),
+        }
     }
 
     // ---- state -----------------------------------------------------------
@@ -261,17 +304,85 @@ impl Agents {
         self.change_state(|s| drop(s.bound.insert(slot, bound)))
     }
 
-    pub fn footer(&self) -> String {
+    pub fn current_model(&self) -> Option<String> {
+        let saved = self.saved()?;
+        let session = lock(&self.open).get(&(self.slot(), saved.id)).cloned()?;
+        session.core().model()
+    }
+
+    pub fn record_metrics(&self, input_tokens: u64, output_tokens: u64, duration_secs: f64, estimated: bool) {
+        lock(&self.stats).record(input_tokens, output_tokens, duration_secs, estimated);
+    }
+
+    pub fn performance_json(&self, local_model: Option<&str>) -> Value {
+        let stats = lock(&self.stats).clone();
         let active = self.active();
-        let mut text = format!("\n\n---\nProvider: {}", self.active_name());
+        let (session_name, dir) = match self.saved() {
+            Some(saved) => {
+                let open = lock(&self.open).get(&(self.slot(), saved.id.clone())).cloned();
+                let name = open.and_then(|s| s.core().title()).unwrap_or_else(|| short_id(&saved.id));
+                (shorten(&name, 50), home(Some(&saved.folder)))
+            }
+            None => (if active == LOCAL { "local".into() } else { "none".into() }, "-".into()),
+        };
+        let model = if active == LOCAL {
+            local_model.unwrap_or("none").to_string()
+        } else {
+            self.current_model().unwrap_or_else(|| "default".into())
+        };
+        json!({
+            "provider": self.active_name(),
+            "session": session_name,
+            "dir": dir,
+            "model": model,
+            "input_tokens": stats.input_tokens,
+            "output_tokens": stats.output_tokens,
+            "total_tokens": stats.input_tokens.saturating_add(stats.output_tokens),
+            "elapsed_secs": stats.elapsed_secs,
+            "tokens_per_second": stats.tokens_per_second(),
+            "requests": stats.requests,
+            "estimated": stats.estimated,
+        })
+    }
+
+    pub fn footer(&self) -> String {
+        self.footer_with_metrics(None, 0, 0, 0.0, true)
+    }
+
+    pub fn footer_with_metrics(
+        &self,
+        model_override: Option<&str>,
+        input_tokens: u64,
+        output_tokens: u64,
+        duration_secs: f64,
+        estimated: bool,
+    ) -> String {
+        let active = self.active();
+        let mut parts = vec![format!("Provider: {}", self.active_name())];
         if let Some(saved) = self.saved() {
             let session = lock(&self.open).get(&(self.slot(), saved.id.clone())).cloned();
             let name = session.and_then(|s| s.core().title()).unwrap_or_else(|| short_id(&saved.id));
-            text += &format!(" · session: {} · folder: {}", shorten(&name, 50), home(Some(&saved.folder)));
+            parts.push(format!("session: {}", shorten(&name, 50)));
+            parts.push(format!("dir: {}", home(Some(&saved.folder))));
         } else if active != LOCAL {
-            text += " · no session";
+            parts.push("no session".into());
         }
-        text
+        let model = model_override
+            .map(str::to_string)
+            .or_else(|| self.current_model())
+            .unwrap_or_else(|| "default".into());
+        parts.push(format!("model: {model}"));
+        let total = input_tokens.saturating_add(output_tokens);
+        if total > 0 {
+            let prefix = if estimated { "~" } else { "" };
+            parts.push(format!("tokens: {prefix}{total} ({input_tokens} in / {output_tokens} out)"));
+        } else {
+            parts.push("tokens: 0".into());
+        }
+        if duration_secs > 0.0 {
+            parts.push(format!("time: {duration_secs:.2}s"));
+        }
+        format!("\n\n---\n{}", parts.join(" · "))
     }
 
     // ---- prompts ---------------------------------------------------------
