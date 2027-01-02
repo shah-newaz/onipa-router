@@ -38,10 +38,41 @@ const MAX_ERROR_BYTES: usize = 100_000;
 const MAX_REMEMBERED: usize = 1000;
 
 static PLAIN_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A/[A-Za-z0-9_./:-]{0,80}\z").expect("valid pattern"));
-static IMAGE_LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A(?:/v1)?/images/[A-Za-z0-9_.-]+\z").expect("valid pattern"));
+static FILE_LINK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\A(?:/v1)?/(?:images|files|videos|audio|media|outputs|artifacts)/[A-Za-z0-9_.-]+\z")
+        .expect("valid pattern")
+});
 
-fn is_image_link(path: &str) -> bool {
-    IMAGE_LINK.is_match(path) && !path.contains("..")
+fn is_file_link(path: &str) -> bool {
+    FILE_LINK.is_match(path) && !path.contains("..")
+}
+
+fn is_downloadable_file_response(headers: &HeaderMap) -> bool {
+    let disposition = header(headers, "content-disposition");
+    if disposition.to_ascii_lowercase().contains("attachment") {
+        return true;
+    }
+    let content_type = header(headers, "content-type")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    content_type.starts_with("image/")
+        || content_type.starts_with("video/")
+        || content_type.starts_with("audio/")
+        || matches!(
+            content_type.as_str(),
+            "application/octet-stream"
+                | "application/pdf"
+                | "application/zip"
+                | "application/gzip"
+                | "application/x-tar"
+                | "application/x-7z-compressed"
+                | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                | "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        )
 }
 
 struct Gateway {
@@ -152,8 +183,8 @@ impl Gateway {
         }
         let reading = matches!(*request.method(), Method::GET | Method::HEAD);
         let has_key = self.has_key(request.headers());
-        // An image link has its own secret ID, and chat apps open it without the key.
-        if !has_key && path != "/health" && !(reading && is_image_link(&path)) {
+        // A generated file link has its own secret ID, and chat apps open it without the key.
+        if !has_key && path != "/health" && !(reading && is_file_link(&path)) {
             discard(request.into_body()).await;
             return call.fail(401, "Missing or wrong API key. Run onipa --key on the computer that runs onipa, and \
                                    enter it as the API key of this app.", "authentication_error");
@@ -166,8 +197,12 @@ impl Gateway {
         let name = self.backends.config().name.clone();
 
         if reading {
-            if is_image_link(&path) && lock(&self.expired_images).contains(&path) {
-                return call.fail(410, "This image link has expired after being downloaded.", "gone");
+            if path != "/health"
+                && path != "/performance"
+                && path != "/v1/models"
+                && lock(&self.expired_images).contains(&path)
+            {
+                return call.fail(410, "This file link has expired after being downloaded.", "gone");
             }
             if path == "/health" {
                 let mut status = json!({"status": "ok", "gateway": name});
@@ -410,8 +445,7 @@ impl Gateway {
             }
         }
         let normalized_path = call.path.trim_end_matches('/').to_string();
-        let expire_image_path = (parts.method == Method::GET && is_image_link(&normalized_path))
-            .then_some(normalized_path);
+        let is_file_get = parts.method == Method::GET && is_file_link(&normalized_path);
         let input_tokens = payload
             .as_ref()
             .map(|p| crate::agents::estimate_tokens(&p.to_string()))
@@ -433,6 +467,9 @@ impl Gateway {
             head.headers.remove(name);
         }
         call.log(head.status);
+        let expire_image_path = (parts.method == Method::GET
+            && (is_file_get || is_downloadable_file_response(&head.headers)))
+            .then_some(normalized_path);
         let mut response = Response::new(Relay {
             body,
             abort: Box::pin(abort.cancelled_owned()),
@@ -723,15 +760,34 @@ pub async fn serve(config: Config) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_image_link;
+    use super::{is_downloadable_file_response, is_file_link};
+    use hyper::header::{HeaderMap, HeaderValue};
 
     #[test]
-    fn image_link_matches_valid_paths_and_rejects_traversal() {
-        assert!(is_image_link("/images/abcdefghijklmnopqrstuvwxyz123456"));
-        assert!(is_image_link("/images/qwen_out_01.png"));
-        assert!(is_image_link("/v1/images/generated-123.webp"));
-        assert!(!is_image_link("/images/../config.yml"));
-        assert!(!is_image_link("/images/sub/file.png"));
-        assert!(!is_image_link("/health"));
+    fn file_link_matches_valid_paths_and_rejects_traversal() {
+        assert!(is_file_link("/images/abcdefghijklmnopqrstuvwxyz123456"));
+        assert!(is_file_link("/images/qwen_out_01.png"));
+        assert!(is_file_link("/v1/images/generated-123.webp"));
+        assert!(is_file_link("/files/report.pdf"));
+        assert!(is_file_link("/v1/videos/clip.mp4"));
+        assert!(is_file_link("/audio/voice.wav"));
+        assert!(is_file_link("/outputs/archive.zip"));
+        assert!(!is_file_link("/images/../config.yml"));
+        assert!(!is_file_link("/files/sub/file.pdf"));
+        assert!(!is_file_link("/health"));
+        assert!(!is_file_link("/v1/models"));
+    }
+
+    #[test]
+    fn downloadable_file_response_detects_media_and_attachments() {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-type", HeaderValue::from_static("video/mp4"));
+        assert!(is_downloadable_file_response(&headers));
+
+        headers.insert("content-type", HeaderValue::from_static("text/plain"));
+        assert!(!is_downloadable_file_response(&headers));
+
+        headers.insert("content-disposition", HeaderValue::from_static("attachment; filename=\"notes.txt\""));
+        assert!(is_downloadable_file_response(&headers));
     }
 }
